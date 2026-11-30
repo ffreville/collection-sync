@@ -4,12 +4,15 @@ import 'package:collection_sync/db/database.dart';
 import 'package:collection_sync/drive/blobs.dart';
 import 'package:collection_sync/drive/drive_api.dart';
 import 'package:collection_sync/drive/drive_merge.dart';
+import 'package:collection_sync/drive/drive_service.dart';
+import 'package:collection_sync/drive/google_auth.dart';
 import 'package:collection_sync/drive/drive_store.dart';
 import 'package:collection_sync/drive/sheet_codec.dart';
 import 'package:collection_sync/models/field_schema.dart';
 import 'package:collection_sync/sync/device_identity.dart';
 import 'package:collection_sync/sync/item_payload.dart';
 import 'package:collection_sync/sync/repositories.dart';
+import 'package:collection_sync/sync/sync_service.dart';
 import 'package:collection_sync/sync/universe_payload.dart';
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
@@ -143,8 +146,8 @@ class Device {
     await identity.setActiveProfile((await db.profileById(profileId))!);
   }
 
-  Future<DriveReport> save() =>
-      store.save(ownerId: identity.id, ownerName: identity.name);
+  Future<DriveReport> save() => store.save();
+  Future<DriveReport> load() => store.load();
 
   UniverseRepository get universes => UniverseRepository(db: db, identity: identity);
   CollectionRepository get collections => CollectionRepository(db: db, identity: identity);
@@ -297,70 +300,68 @@ void main() {
 
     test('save then load on another device restores everything', () async {
       await seed(a);
+      expect(await a.store.hasLocalChanges(), isTrue);
       final saved = await a.save();
       expect(saved.changed, 3);
-      expect(saved.filesUploaded, 2); // photo (shared by 3 uses) + invoice
-      expect(saved.conflicts, 0);
+      expect(saved.filesUploaded, 2); // photo (used 3 times) + invoice
+      expect(saved.conflictCount, 0);
+      expect(await a.store.hasLocalChanges(), isFalse);
 
-      // Human-readable Sheet: one tab per collection, labels as headers.
+      // Human-readable Sheet: one per collection, labels as headers.
       final sheet = drive.files.values.singleWhere((f) => f.appProperties['csRole'] == 'collection');
       expect(sheet.name, 'Figurines');
       final header = drive.tabs[sheet.id]![kItemsTab]!.first;
       expect(header, containsAll(['Nom', 'Année', 'Boîte', 'Facture', 'id']));
 
-      final loaded = await b.store.load();
-      expect(loaded.report.profileCreated, isTrue);
-      expect(loaded.report.changed, 3);
-      expect(loaded.ownerId, a.identity.id);
+      final loaded = await b.load();
+      expect(loaded.changed, 4); // profile, universe, collection, item
+      expect((await b.db.profileById(a.identity.id))?.name, 'Camille');
+      expect(await b.store.hasLocalChanges(), isFalse);
 
       final itemA = (await a.db.select(a.db.items).get()).single;
       final itemB = (await b.db.select(b.db.items).get()).single;
       expect(ItemPayload.fromRow(itemB).toJson(), ItemPayload.fromRow(itemA).toJson());
-      expect(itemB.driveVersionId, itemB.versionId);
 
-      // Nothing changed: a second save writes no Sheet but the index.
+      // Nothing changed: a second save writes nothing.
       drive.writes = 0;
-      final again = await a.save();
-      expect(again.changed, 0);
-      expect(drive.writes, 1);
+      expect((await a.save()).changed, 0);
+      expect(drive.writes, 0);
     });
 
     test('an edit on one device reaches the other', () async {
       await seed(a);
       await a.save();
-      await b.store.load();
+      await b.load();
       await b.activate(a.identity.id);
 
       final item = (await b.db.select(b.db.items).get()).single;
-      await b.items.markOwned(item); // new version, same content but owned
-      final edited = (await b.db.select(b.db.items).get()).single;
       await b.items.update(
-        edited,
+        item,
         name: 'Dark Vador (1977)',
-        category: edited.category,
+        category: item.category,
         quantity: 3,
-        estimatedValue: edited.estimatedValue,
-        state: edited.state,
-        notes: edited.notes,
-        owned: edited.owned,
-        photos: edited.photos,
-        customValues: (jsonDecode(edited.customValuesJson) as Map).cast(),
+        estimatedValue: item.estimatedValue,
+        state: item.state,
+        notes: item.notes,
+        owned: item.owned,
+        photos: item.photos,
+        customValues: (jsonDecode(item.customValuesJson) as Map).cast(),
       );
       final savedB = await b.save();
       expect(savedB.changed, 1);
       expect(savedB.filesUploaded, 0); // blobs already on Drive
 
-      final loadedA = await a.store.load();
-      expect(loadedA.report.changed, 1);
+      final loadedA = await a.load();
+      expect(loadedA.changed, 1);
       final itemA = (await a.db.select(a.db.items).get()).single;
       expect(itemA.name, 'Dark Vador (1977)');
       expect(itemA.quantity, 3);
     });
 
-    test('neither side overwrites a concurrent edit', () async {
+    test('concurrent edits become a conflict the user resolves', () async {
       await seed(a);
       await a.save();
-      await b.store.load();
+      await b.load();
       await b.activate(a.identity.id);
 
       Future<void> rename(Device d, String name) async {
@@ -372,23 +373,34 @@ void main() {
       await rename(b, 'Star Wars (B)');
       expect((await a.save()).changed, 1);
 
+      // B's save doesn't overwrite A's version...
       final savedB = await b.save();
-      expect(savedB.conflicts, 1);
-      expect(savedB.changed, 0);
+      expect(savedB.conflictCount, 1);
       final index = drive.files.values.singleWhere((f) => f.appProperties['csRole'] == 'index');
       expect(decodeUniverses(drive.tabs[index.id]![kUniversesTab]!).single.name, 'Star Wars (A)');
 
-      final loadedB = await b.store.load();
-      expect(loadedB.report.conflicts, 1);
-      expect((await b.db.select(b.db.universes).get()).single.name, 'Star Wars (B)');
+      // ...and B's load hands the conflict over for resolution.
+      final loadedB = await b.load();
+      expect(loadedB.universeConflicts, hasLength(1));
+      final syncB = SyncService(db: b.db, identity: b.identity);
+      await syncB.resolveUniverseConflict(loadedB.universeConflicts.single, keepLocal: true);
+
+      expect((await b.save()).changed, 1);
+      expect((await a.load()).changed, 1);
+      expect((await a.db.select(a.db.universes).get()).single.name, 'Star Wars (B)');
     });
 
-    test('saving from another profile is refused', () async {
-      await seed(a);
+    test('a profile deletion reaches the other device', () async {
+      final extra = await ProfileRepository(db: a.db).create(name: 'Alex');
       await a.save();
-      final other = await ProfileRepository(db: a.db).create(name: 'Alex');
-      await a.identity.setActiveProfile(other);
-      expect(a.save(), throwsA(isA<DriveOwnerMismatch>()));
+      await b.load();
+      expect(await b.db.profileById(extra.id), isNotNull);
+
+      await a.db.deleteEmptyProfile(extra.id);
+      expect(await a.store.hasLocalChanges(), isTrue);
+      await a.save();
+      await b.load();
+      expect(await b.db.profileById(extra.id), isNull);
     });
 
     test('renaming a collection renames its Sheet', () async {
@@ -401,4 +413,61 @@ void main() {
       expect(drive.files[sheet.id]!.name, 'Figurines vintage');
     });
   });
+
+  group('DriveService', () {
+    test('loads at sign-in, then saves each change on its own', () async {
+      final drive = FakeDrive();
+      // Another device already put a profile on Drive.
+      final other = await Device.create(drive, profileName: 'Camille');
+      await other.save();
+
+      final device = await Device.create(drive);
+      final sync = SyncService(db: device.db, identity: device.identity);
+      final service = DriveService(
+        db: device.db,
+        sync: sync,
+        auth: _FakeAuth(),
+        backend: drive,
+        saveDelay: Duration.zero,
+      );
+      await service.start();
+      expect(service.state, DriveState.ready);
+      expect(device.identity.isOnboarded, isTrue);
+      expect(device.identity.name, 'Camille');
+
+      drive.writes = 0;
+      await device.universes.create(name: 'Lego');
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(service.saveState, SaveState.saved);
+      final index = drive.files.values.singleWhere((f) => f.appProperties['csRole'] == 'index');
+      expect(decodeUniverses(drive.tabs[index.id]![kUniversesTab]!).map((u) => u.name), ['Lego']);
+
+      // Settles: confirming the save doesn't trigger another one.
+      final writes = drive.writes;
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(drive.writes, writes);
+
+      await service.disconnect();
+      expect(service.state, DriveState.signedOut);
+      expect(await device.db.select(device.db.universes).get(), isEmpty);
+      await other.close();
+      await device.close();
+    });
+  });
+}
+
+/// Always connected, no Google involved.
+class _FakeAuth extends GoogleAuthService {
+  @override
+  bool get isConfigured => true;
+  @override
+  bool get isConnected => true;
+  @override
+  Future<bool> trySilent() async => true;
+  @override
+  Future<void> connect() async {}
+  @override
+  Future<String> accessToken() async => 'token';
+  @override
+  Future<void> disconnect() async {}
 }

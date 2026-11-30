@@ -4,7 +4,6 @@ import 'package:provider/provider.dart';
 import '../db/database.dart';
 import '../sync/repositories.dart';
 import '../sync/sync_service.dart';
-import 'users_screen.dart';
 
 class OnboardingScreen extends StatefulWidget {
   const OnboardingScreen({super.key});
@@ -30,11 +29,8 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     final profile = await ProfileRepository(db: db).create(
       name: _controller.text.trim(),
     );
+    // The app gate (app_gate.dart) moves on to the main screen.
     await sync.switchActiveProfile(profile);
-    if (!mounted) return;
-    Navigator.of(context).pushReplacement(
-      MaterialPageRoute(builder: (_) => const UsersScreen()),
-    );
   }
 
   @override
@@ -68,8 +64,8 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                 Text('CollectionSync', style: Theme.of(context).textTheme.headlineMedium),
                 const SizedBox(height: 10),
                 Text(
-                  "Gérez vos collections et synchronisez-les directement entre vos "
-                  "appareils, sur le même Wi-Fi. Sans compte, sans serveur.",
+                  'Bienvenue ! Créez votre profil : vos univers, collections et '
+                  'objets lui appartiendront.',
                   style: Theme.of(context).textTheme.bodyMedium,
                 ),
                 const Spacer(),
@@ -94,8 +90,8 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                 ),
                 const SizedBox(height: 10),
                 Text(
-                  'Ce nom sera visible par les autres appareils lors '
-                  "d'une synchronisation.",
+                  'Votre profil est enregistré dans votre Google Drive, '
+                  'avec vos collections.',
                   textAlign: TextAlign.center,
                   style: Theme.of(context)
                       .textTheme

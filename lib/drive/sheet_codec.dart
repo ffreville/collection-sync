@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import '../db/database.dart';
 import '../models/field_schema.dart';
 import '../sync/collection_payload.dart';
 import '../sync/item_payload.dart';
@@ -14,6 +15,7 @@ import 'drive_api.dart';
 /// holds blob references instead of base64, and so do photo/file custom
 /// values in `customValuesJson`.
 
+const String kProfilesTab = 'Profils';
 const String kUniversesTab = 'Univers';
 const String kCollectionsTab = 'Collections';
 const String kItemsTab = 'Objets';
@@ -141,6 +143,27 @@ List<Object?> _versionCells({
       updatedByDevice,
       updatedAt.toUtc().toIso8601String(),
       deleted,
+    ];
+
+// ----------------------------------------------------------------- Profiles
+
+const _createdAt = 'createdAt';
+
+List<List<Object?>> encodeProfiles(List<Profile> profiles) => [
+      [_id, _name, _createdAt, _deleted],
+      for (final p in profiles)
+        [p.id, _cell(p.name, p.name), p.createdAt.toUtc().toIso8601String(), p.deleted],
+    ];
+
+List<Profile> decodeProfiles(List<List<Object?>> values) => [
+      for (final row in _rows(values))
+        Profile(
+          id: row.str(_id),
+          name: row.str(_name),
+          createdAt: row.dateTime(_createdAt),
+          deleted: row.boolean(_deleted, fallback: false),
+          savedToDrive: true,
+        ),
     ];
 
 // ---------------------------------------------------------------- Universes

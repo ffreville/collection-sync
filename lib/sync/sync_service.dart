@@ -1,6 +1,7 @@
 export 'lan/lan_discovery.dart' show DiscoveredPeer, DiscoveredProfile;
 
 import 'package:async/async.dart';
+import 'package:drift/drift.dart' show OrderingTerm;
 import 'package:flutter/foundation.dart';
 import 'package:uuid/uuid.dart';
 
@@ -82,6 +83,45 @@ class SyncService extends ChangeNotifier {
   Future<void> switchActiveProfile(Profile profile) async {
     await identity.setActiveProfile(profile);
     await refreshBroadcast();
+    notifyListeners();
+  }
+
+  /// After the data is loaded from Google Drive: reactivates the profile
+  /// this device used last, or the first one available. With no profile at
+  /// all, the onboarding screen creates one.
+  Future<void> restoreActiveProfile() async {
+    final current = identity.id.isEmpty ? null : await db.profileById(identity.id);
+    final profile = current ??
+        (await (db.select(db.profiles)
+                  ..where((t) => t.deleted.equals(false))
+                  ..orderBy([(t) => OrderingTerm(expression: t.createdAt)])
+                  ..limit(1))
+                .getSingleOrNull());
+    if (profile != null) {
+      await identity.setActiveProfile(profile);
+    } else {
+      identity.isOnboarded = false;
+    }
+    notifyListeners();
+  }
+
+  /// Conflicts found by the last full load from Google Drive (see
+  /// lib/drive/drive_store.dart). Each load sees every conflict, so its list
+  /// replaces the previous one.
+  void replaceConflicts({
+    required List<UniverseConflict> universes,
+    required List<CollectionConflict> collections,
+    required List<ItemConflict> items,
+  }) {
+    universeConflicts
+      ..clear()
+      ..addAll(universes);
+    collectionConflicts
+      ..clear()
+      ..addAll(collections);
+    itemConflicts
+      ..clear()
+      ..addAll(items);
     notifyListeners();
   }
 

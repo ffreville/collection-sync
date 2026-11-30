@@ -1,105 +1,209 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 
 import '../db/database.dart';
-import '../sync/device_identity.dart';
+import '../sync/sync_service.dart';
 import 'drive_api.dart';
 import 'drive_store.dart';
 import 'google_auth.dart';
 
-/// UI-facing state for the Google Drive screen: connection, a running save
-/// or load, and the last result.
+/// Where the app stands with Google Drive. The app is only usable once
+/// [DriveState.ready]: Drive holds the data, the local database is an
+/// in-memory copy of it.
+enum DriveState {
+  /// No OAuth client ID in this build: nothing can work.
+  unconfigured,
+  signedOut,
+  connecting,
+  loading,
+
+  /// The first load failed (network, Google error).
+  loadFailed,
+  ready,
+}
+
+enum SaveState { saved, saving, failed, needsReconnect }
+
+/// Signs in to Google, loads everything from Drive at startup, then saves
+/// every local change back to Drive a moment after it happens — see
+/// docs/design-google-drive-storage.md.
 class DriveService extends ChangeNotifier {
   final AppDatabase db;
-  final DeviceIdentity identity;
+  final SyncService sync;
   final GoogleAuthService auth;
   late final DriveBackend _backend;
   late final DriveStore _store;
 
-  bool busy = false;
-  String? statusMessage;
-  bool lastFailed = false;
+  /// Delay between a local change and its save, so a burst of edits makes
+  /// one save.
+  final Duration saveDelay;
 
-  /// Set after a load that created the Drive owner's profile on this device,
-  /// so the screen can offer to switch to it.
-  String? loadedOwnerId;
+  DriveState state = DriveState.signedOut;
+  SaveState saveState = SaveState.saved;
+
+  /// Details on the last failure, or on what the last save/load did.
+  String? message;
+
+  StreamSubscription<void>? _changes;
+  Timer? _saveTimer;
+  bool _saving = false;
+  bool _saveAgain = false;
 
   DriveService({
     required this.db,
-    required this.identity,
+    required this.sync,
     GoogleAuthService? auth,
     DriveBackend? backend,
+    this.saveDelay = const Duration(milliseconds: 1500),
   }) : auth = auth ?? GoogleAuthService() {
     _backend = backend ?? RestDriveBackend(this.auth);
     _store = DriveStore(db: db, drive: _backend);
-    this.auth.addListener(notifyListeners);
+    if (!this.auth.isConfigured) state = DriveState.unconfigured;
   }
 
-  Future<void> connect() => _run('Connexion à Google...', () async {
-        await auth.connect();
-        auth.accountLabel = await _backend.accountLabel();
-        return 'Connecté.';
-      });
-
-  Future<void> disconnect() async {
-    await auth.disconnect();
-    statusMessage = null;
-    notifyListeners();
+  /// At launch: reconnects silently where the platform allows it (mobile),
+  /// otherwise waits for [connect].
+  Future<void> start() async {
+    if (state == DriveState.unconfigured) return;
+    if (await auth.trySilent()) await _afterConnect();
   }
 
-  Future<void> save() => _run('Enregistrement sur Drive...', () async {
-        final report = await _store.save(ownerId: identity.id, ownerName: identity.name);
-        return _describe(report, saving: true);
-      });
-
-  Future<void> load() => _run('Chargement depuis Drive...', () async {
-        final result = await _store.load();
-        loadedOwnerId = result.ownerId;
-        final parts = [
-          if (result.report.profileCreated) 'Profil « ${result.ownerName} » ajouté',
-          _describe(result.report, saving: false),
-        ];
-        return parts.join('. ');
-      });
-
-  Future<void> _run(String progress, Future<String> Function() action) async {
-    if (busy) return;
-    busy = true;
-    lastFailed = false;
-    statusMessage = progress;
-    notifyListeners();
+  /// From the sign-in button (the web opens Google's popup).
+  Future<void> connect() async {
+    final reconnecting = state == DriveState.ready;
+    if (!reconnecting) _setState(DriveState.connecting);
     try {
-      statusMessage = await action();
-    } on DriveAuthRequired {
-      lastFailed = true;
-      statusMessage = 'La connexion Google a expiré. Reconnectez-vous puis réessayez.';
+      await auth.connect();
     } catch (e) {
-      lastFailed = true;
-      statusMessage = '$e';
-    } finally {
-      busy = false;
+      message = 'Connexion impossible : $e';
+      if (!reconnecting) _setState(DriveState.signedOut);
       notifyListeners();
+      return;
+    }
+    if (reconnecting) {
+      // The token had expired mid-session: send what's waiting.
+      await saveNow();
+    } else {
+      await _afterConnect();
     }
   }
 
-  static String _describe(DriveReport report, {required bool saving}) {
-    final parts = <String>[
-      saving
-          ? '${report.changed} élément(s) enregistré(s)'
-          : '${report.changed} élément(s) chargé(s)',
-      if (report.filesUploaded > 0) '${report.filesUploaded} fichier(s) envoyé(s)',
-      if (report.filesDownloaded > 0) '${report.filesDownloaded} fichier(s) téléchargé(s)',
-      if (report.newerOnOtherSide > 0)
-        saving
-            ? '${report.newerOnOtherSide} plus récent(s) sur Drive, chargez d’abord'
-            : '${report.newerOnOtherSide} modifié(s) ici, à enregistrer',
-      if (report.conflicts > 0) '${report.conflicts} conflit(s) laissé(s) de côté',
-    ];
-    return '${parts.join(', ')}.';
+  Future<void> _afterConnect() async {
+    _setState(DriveState.loading);
+    try {
+      auth.accountLabel = await _backend.accountLabel();
+      await _load();
+      await sync.restoreActiveProfile();
+      _listenForChanges();
+      message = null;
+      _setState(DriveState.ready);
+    } catch (e) {
+      message = e is DriveAuthRequired ? 'La connexion Google a expiré.' : '$e';
+      _setState(DriveState.loadFailed);
+    }
+  }
+
+  /// After a failed first load.
+  Future<void> retryLoad() => _afterConnect();
+
+  Future<void> _load() async {
+    final report = await _store.load();
+    sync.replaceConflicts(
+      universes: report.universeConflicts,
+      collections: report.collectionConflicts,
+      items: report.itemConflicts,
+    );
+  }
+
+  /// Pulls the latest from Drive, e.g. after editing on another device.
+  Future<void> refresh() async {
+    if (state != DriveState.ready || _saving) return;
+    await _guard(() async {
+      await saveNow();
+      await _load();
+      message = 'À jour avec Google Drive.';
+    });
+  }
+
+  void _listenForChanges() {
+    _changes?.cancel();
+    _changes = db.tableUpdates().listen((_) {
+      _saveTimer?.cancel();
+      _saveTimer = Timer(saveDelay, saveNow);
+    });
+  }
+
+  /// Sends local changes to Drive now. Cheap when there are none: no Drive
+  /// call at all.
+  Future<void> saveNow() async {
+    if (state != DriveState.ready && state != DriveState.loading) return;
+    if (_saving) {
+      _saveAgain = true;
+      return;
+    }
+    _saving = true;
+    try {
+      do {
+        _saveAgain = false;
+        if (!await _store.hasLocalChanges()) {
+          if (saveState == SaveState.saving) _setSave(SaveState.saved);
+          continue;
+        }
+        _setSave(SaveState.saving);
+        await _guard(() async {
+          final report = await _store.save();
+          // Drive had something newer: bring it here, conflicts included.
+          if (report.newerOnDrive > 0 || report.conflictCount > 0) await _load();
+          _setSave(SaveState.saved);
+        });
+      } while (_saveAgain);
+    } finally {
+      _saving = false;
+    }
+  }
+
+  Future<void> _guard(Future<void> Function() action) async {
+    try {
+      await action();
+    } on DriveAuthRequired {
+      message = 'La connexion Google a expiré. Reconnectez-vous pour enregistrer '
+          'vos modifications : elles sont gardées en attendant.';
+      _setSave(SaveState.needsReconnect);
+    } catch (e) {
+      message = 'Échec de l’échange avec Google Drive : $e';
+      _setSave(SaveState.failed);
+    }
+  }
+
+  /// Signs out and forgets everything local: the next account starts from
+  /// its own Drive only.
+  Future<void> disconnect() async {
+    await _changes?.cancel();
+    _changes = null;
+    _saveTimer?.cancel();
+    await auth.disconnect();
+    await db.wipe();
+    sync.replaceConflicts(universes: const [], collections: const [], items: const []);
+    message = null;
+    saveState = SaveState.saved;
+    _setState(DriveState.signedOut);
+  }
+
+  void _setState(DriveState value) {
+    state = value;
+    notifyListeners();
+  }
+
+  void _setSave(SaveState value) {
+    saveState = value;
+    notifyListeners();
   }
 
   @override
   void dispose() {
-    auth.removeListener(notifyListeners);
+    _changes?.cancel();
+    _saveTimer?.cancel();
     super.dispose();
   }
 }

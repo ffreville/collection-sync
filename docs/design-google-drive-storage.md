@@ -1,22 +1,21 @@
 # Stockage des données sur Google Drive
 
-Statut : proposition, phase 1 en cours d'implémentation. La synchro
-(phase 2) attend une validation de ce document.
+Statut : étape 1 implémentée (Drive obligatoire, enregistrement
+automatique). L'étape 2 attend une validation de ce document.
 
 ## Contexte
 
-Aujourd'hui, chaque appareil garde ses données dans SQLite et les échange
+Jusqu'ici, chaque appareil gardait ses données dans SQLite et les échangeait
 directement avec un autre appareil : mDNS + TCP sur le même Wi-Fi, ou
-WebRTC appairé par QR code (voir le [README](../README.md)). Ce modèle a
-deux limites :
+WebRTC appairé par QR code. Ce modèle a deux limites :
 
 - deux appareils doivent être allumés au même moment, sur le même réseau ;
 - la version web hébergée sur GitHub Pages ne peut faire ni mDNS ni TCP, et
   l'appairage par QR code est laborieux.
 
-Ce document propose de stocker les données dans le Google Drive de
-l'utilisateur, sous forme de Google Sheets lisibles, et de faire du Drive le
-point de rendez-vous de tous ses appareils.
+Les données vivent désormais dans le Google Drive de l'utilisateur, sous
+forme de Google Sheets lisibles. Le Drive est le point de rendez-vous de
+tous ses appareils.
 
 ## Objectifs
 
@@ -25,16 +24,18 @@ point de rendez-vous de tous ses appareils.
 - Retrouver ses collections sur tous ses appareils connectés au même compte.
 - Avoir une copie lisible de ses données : un dossier Drive, un Google Sheet
   par collection, les photos en fichiers à côté.
-- Garder l'app utilisable hors ligne.
 
 ## Hors périmètre
 
-- Modifier les Sheets à la main. Les Sheets sont écrits et relus uniquement
-  par l'app. Une modification manuelle peut être écrasée au prochain
-  enregistrement.
-- Le partage d'un Univers avec un autre compte Google. Le format le permet
-  (un dossier par Univers), mais ce sera traité plus tard.
-- Le temps réel.
+- **L'usage hors ligne.** L'app est d'abord un site web : sans connexion à
+  Google, elle ne s'ouvre pas.
+- **La reprise des données existantes.** On repart de zéro : les données
+  locales des versions précédentes ne sont ni migrées ni importées.
+- **Modifier les Sheets à la main.** Les Sheets sont écrits et relus
+  uniquement par l'app. Une modification manuelle peut être écrasée.
+- **Le partage d'un Univers avec un autre compte Google.** Le format le
+  permet (un dossier par Univers), mais ce sera traité plus tard.
+- **Le temps réel.**
 
 ## Choix techniques
 
@@ -55,32 +56,39 @@ Drive.
 - Un client OAuth par plateforme, créé dans Google Cloud Console. Le client
   ID web est passé au build par `--dart-define=GOOGLE_CLIENT_ID=...`. Il
   n'est pas secret. Voir [Configuration](#configuration).
+- Sur le web, la connexion se fait toujours par un bouton (popup Google), y
+  compris à chaque ouverture du site. Sur mobile, l'app se reconnecte seule
+  si l'utilisateur s'est déjà connecté.
 - Sur le web, le jeton d'accès expire au bout d'une heure environ et il n'y a
-  pas de jeton de rafraîchissement sans serveur. L'app redemande
-  l'autorisation quand le jeton a expiré.
+  pas de jeton de rafraîchissement sans serveur. L'app demande alors de se
+  reconnecter, et garde les modifications en attente.
 
 ### Appels aux API
 
-Appels REST directs avec le package `http`, déjà utilisé par le projet,
-plutôt que le package `googleapis`. On n'utilise qu'une dizaine d'appels :
+Appels REST directs avec le package `http` plutôt que le package
+`googleapis`. L'app n'utilise que ces appels (`lib/drive/drive_api.dart`) :
 
 | Besoin | Appel |
 |---|---|
-| Chercher un fichier de l'app | `GET drive/v3/files?q=appProperties has {...}` |
-| Créer un dossier ou un Sheet | `POST drive/v3/files` (types `folder` et `spreadsheet`) |
+| Lister les fichiers de l'app | `GET drive/v3/files?q=trashed = false` |
+| Créer un dossier | `POST drive/v3/files` |
+| Créer un Sheet avec ses onglets | `POST sheets/v4/spreadsheets`, puis `PATCH drive/v3/files/{id}` pour le ranger et l'étiqueter |
 | Renommer | `PATCH drive/v3/files/{id}` |
 | Envoyer une photo | `POST upload/drive/v3/files?uploadType=multipart` |
 | Télécharger une photo | `GET drive/v3/files/{id}?alt=media` |
 | Lire un onglet | `GET sheets/v4/spreadsheets/{id}/values/{onglet}` |
-| Réécrire un onglet | `POST .../values/{onglet}:clear` puis `PUT .../values/{onglet}` |
-| Créer un onglet | `POST sheets/v4/spreadsheets/{id}:batchUpdate` (`addSheet`) |
+| Réécrire des onglets | `POST .../values:batchClear` puis `POST .../values:batchUpdate` |
+| Nom du compte | `GET drive/v3/about?fields=user` |
+
+Avec le scope `drive.file`, la liste des fichiers ne contient que les
+fichiers créés par l'app. Un seul appel paginé suffit donc à tout retrouver.
 
 ## Organisation dans Drive
 
 ```
 Mon Drive/
   CollectionSync/                  dossier racine
-    CollectionSync (index)         Sheet : onglets « Univers » et « Collections »
+    CollectionSync (index)         Sheet : onglets « Profils », « Univers », « Collections »
     Figurines/                     un dossier par Univers
       Star Wars                    un Sheet par Collection : onglet « Objets »
       Marvel
@@ -95,7 +103,7 @@ un renommage à la main dans Drive ne casse rien.
 
 | Fichier | `appProperties` |
 |---|---|
-| Dossier racine | `csRole=root`, `csOwnerId`, `csOwnerName` |
+| Dossier racine | `csRole=root` |
 | Sheet index | `csRole=index` |
 | Dossier d'Univers | `csRole=universe`, `csId=<universeId>` |
 | Sheet de Collection | `csRole=collection`, `csId=<collectionId>` |
@@ -105,7 +113,16 @@ un renommage à la main dans Drive ne casse rien.
 ## Format des Sheets
 
 La ligne 1 contient les en-têtes. L'app repère les colonnes par leur
-en-tête, pas par leur position.
+en-tête, pas par leur position. Les valeurs sont écrites en mode `RAW` :
+rien n'est interprété comme une formule ou une date.
+
+### Index, onglet « Profils »
+
+`id`, `Nom`, `createdAt`, `deleted`.
+
+Un même compte Google peut contenir plusieurs profils, par exemple un par
+membre de la famille sur une tablette partagée. Les profils ne sont jamais
+modifiés : seulement créés, ou supprimés quand ils sont vides.
 
 ### Index, onglet « Univers »
 
@@ -118,8 +135,8 @@ en-tête, pas par leur position.
 `id`, `universeId`, `Nom`, `ownerId`, `schemaJson`, puis les colonnes de
 version communes.
 
-`schemaJson` est le schéma de la collection tel qu'il est stocké en local
-(voir `lib/models/field_schema.dart`).
+`schemaJson` est le schéma de la collection (voir
+`lib/models/field_schema.dart`).
 
 ### Collection, onglet « Objets »
 
@@ -141,125 +158,123 @@ dépasser la limite de 50 000 caractères par cellule.
 
 ### Photos et fichiers joints
 
-Aujourd'hui, les photos et fichiers joints sont stockés en base64 dans
-SQLite. Sur Drive, chacun devient un fichier dans le dossier `Photos/` de
-son Univers, nommé par l'empreinte SHA-1 de son contenu.
+Chaque photo ou fichier joint devient un fichier dans le dossier `Photos/`
+de son Univers, nommé par l'empreinte SHA-1 de son contenu.
 
-- Une référence vaut `{"hash": "<sha1>", "fileId": "<id Drive>"}`. Pour un
-  fichier joint, on ajoute son nom : `{"hash", "fileId", "name"}`.
-- Un contenu identique n'est envoyé qu'une fois. Avant d'envoyer, l'app liste
-  le dossier `Photos/` et saute les empreintes déjà présentes.
+- Une référence vaut `{"hash": "<sha1>", "fileId": "<id Drive>"}`. Dans un
+  champ Fichier, le nom du fichier est gardé à côté de la référence.
+- Un contenu identique n'est envoyé qu'une fois par Univers.
 - Un fichier ne change jamais après envoi. Il ne peut donc pas créer de
   conflit.
-- À la lecture, l'app télécharge les fichiers qu'elle n'a pas encore et les
-  remet en base64 dans SQLite. Stocker les photos en fichiers en local plutôt
-  qu'en base64 est une amélioration séparée.
+- Au chargement, l'app télécharge les fichiers et les garde en base64 en
+  mémoire.
 
-Les fichiers que plus aucun objet ne référence ne sont pas supprimés en
-phase 1.
+Les fichiers que plus aucun objet ne référence ne sont pas supprimés pour
+l'instant.
 
 ## Données locales
 
-SQLite (drift) reste la base de l'app : l'interface la lit et l'écrit sans
-attendre le réseau, et l'app marche hors ligne. Drive est une copie
-distante.
+La base SQLite (drift) ne vit plus qu'**en mémoire**, sur le web comme sur
+mobile. Elle sert de copie de travail : l'interface la lit et l'écrit sans
+attendre le réseau. Elle est vide à chaque lancement et remplie depuis
+Drive. Aucune migration de schéma n'est donc jamais nécessaire.
 
-Une colonne `driveVersionId` est ajoutée aux tables `Universes`,
-`Collections` et `Items`. Elle contient la dernière version de l'entité que
-cet appareil a lue sur Drive ou écrite sur Drive. Elle sert de point de
-référence commun à la synchro (voir [Phase 2](#phase-2--synchro-par-drive)).
+Colonnes ajoutées pour suivre ce qui est déjà sur Drive :
 
-## Phase 1 : enregistrer et charger
+- `driveVersionId` sur `Universes`, `Collections` et `Items` : la dernière
+  version de l'entité lue ou écrite sur Drive. C'est le point de référence
+  commun pour comparer la copie locale et la copie Drive.
+- `savedToDrive` et `deleted` sur `Profiles`.
 
-C'est la phase implémentée maintenant. L'utilisateur déclenche chaque
-opération à la main, depuis l'écran « Google Drive ».
+## Fonctionnement (étape 1)
 
-**Se connecter** : connexion Google, puis autorisation du scope
-`drive.file`.
+**Au lancement**, l'écran de connexion Google est le seul accessible. Une
+fois connecté, l'app charge tout depuis Drive, puis :
 
-**Enregistrer sur Drive** : envoie tout le contenu du profil actif.
+- réactive le profil utilisé la dernière fois sur cet appareil, ou le
+  premier profil trouvé ;
+- sans aucun profil (Drive vide), propose d'en créer un.
 
-1. Retrouver ou créer le dossier racine et le Sheet index.
-2. Pour chaque Univers : retrouver ou créer son dossier, le renommer si
-   besoin, puis retrouver ou créer son dossier `Photos/`.
-3. Envoyer les photos et fichiers joints absents de `Photos/`.
-4. Réécrire les onglets « Univers » et « Collections » de l'index.
-5. Pour chaque Collection : retrouver ou créer son Sheet, le renommer si
-   besoin, puis réécrire l'onglet « Objets ».
-6. Mettre `driveVersionId = versionId` sur chaque entité envoyée.
+**Enregistrement automatique** : chaque modification locale déclenche un
+enregistrement 1,5 seconde plus tard. Une rafale de modifications donne un
+seul enregistrement. S'il n'y a rien de nouveau, aucun appel à Drive n'est
+fait. Une icône nuage dans la barre du haut montre l'état : enregistré, en
+cours, échec, ou reconnexion requise.
 
-Chaque onglet est réécrit en entier. C'est simple, et ça reste dans les
-quotas tant que l'app est la seule à écrire.
+Un enregistrement :
 
-**Propriétaire du Drive** : le dossier racine retient le profil local qui
-l'a créé (`csOwnerId`, `csOwnerName`). Seul ce profil peut enregistrer. Au
-chargement sur un autre appareil, ce profil y est créé s'il n'existe pas, et
-l'app propose de l'activer. C'est une solution provisoire en attendant de
-trancher la question ouverte n° 1.
+1. retrouve ou crée le dossier racine et le Sheet index ;
+2. pour chaque Univers, retrouve ou crée son dossier (et son dossier
+   `Photos/` si besoin), et le renomme si son nom a changé ;
+3. pour chaque Collection modifiée ou contenant des objets modifiés,
+   retrouve ou crée son Sheet, envoie les photos manquantes et réécrit
+   l'onglet « Objets » ;
+4. réécrit l'index s'il a changé ;
+5. note `driveVersionId = versionId` sur ce qui a été envoyé.
 
-**Charger depuis Drive** : lit l'index et tous les Sheets de Collection,
-puis compare chaque entité distante à sa version locale :
+**Règle de comparaison** (`lib/drive/drive_merge.dart`), pour chaque
+entité :
 
-- entité absente en local : on l'ajoute ;
-- version locale identique ou inchangée depuis le dernier passage par Drive
-  (`versionId == driveVersionId`) : on applique la version distante ;
-- version distante inchangée depuis le dernier passage
-  (`distante == driveVersionId`) : on garde la version locale ;
-- les deux ont changé : conflit. En phase 1, on garde la version locale et
-  on affiche le nombre de conflits. La résolution arrive en phase 2.
+- absente d'un côté : on prend celle qui existe ;
+- même version des deux côtés : rien à faire ;
+- version locale inchangée depuis le dernier passage par Drive
+  (`versionId == driveVersionId`) : la version Drive est plus récente ;
+- version Drive inchangée depuis le dernier passage : la version locale est
+  plus récente ;
+- sinon, si l'une descend directement de l'autre, c'est elle la plus
+  récente ;
+- sinon, les deux ont changé : **conflit**.
 
-Les photos manquantes en local sont téléchargées.
+L'enregistrement n'écrase jamais une version plus récente sur Drive. S'il
+en trouve une, ou un conflit, il enchaîne sur un chargement.
 
-**Synchro existante** : la synchro Wi-Fi et QR code est désactivée et ses
-boutons sont grisés en attendant la phase 2. Son code reste en place.
-
-## Phase 2 : synchro par Drive
-
-À valider avant implémentation.
-
-Le Drive joue le rôle d'un appareil distant. Un cycle de synchro enchaîne
-« charger » puis « enregistrer », mais seulement pour ce qui a changé :
-
-1. **Détecter les changements** : lire le `modifiedTime` de l'index et des
-   Sheets de Collection. Ne relire que les Sheets modifiés depuis le
-   dernier cycle.
-2. **Récupérer et fusionner** : même règle qu'en phase 1, avec
-   `driveVersionId` comme référence commune. Les conflits passent par
-   l'écran de résolution existant (`ConflictResolutionScreen`). La version
-   choisie a pour parents les deux versions en conflit.
-3. **Envoyer** : écrire les entités dont `versionId != driveVersionId`. Le
-   fait de réécrire seulement les lignes modifiées plutôt que l'onglet entier
-   reste à décider (voir [Questions ouvertes](#questions-ouvertes)).
-
-**Déclenchement** : au lancement, au retour au premier plan, quelques
-secondes après une modification locale, et avec un bouton « Synchroniser ».
+**Chargement** (au lancement et avec « Actualiser depuis Drive ») : applique
+les versions Drive plus récentes et télécharge leurs photos. Les conflits
+sont envoyés vers l'écran de résolution existant
+(`ConflictResolutionScreen`). La version choisie a pour parents les deux
+versions en conflit, et le prochain enregistrement l'envoie sur Drive.
 
 **Écritures simultanées** : l'API Sheets n'a pas d'écriture conditionnelle.
-Si deux appareils écrivent la même ligne en même temps, le second écrase le
-premier. Le premier garde sa version en local : au cycle suivant, il voit
-une version distante qui n'est pas celle qu'il attendait, et le conflit
-apparaît normalement. Rien n'est perdu.
+Si deux appareils écrivent le même Sheet en même temps, le second écrase le
+premier. Le premier garde sa version en mémoire : au chargement suivant, il
+voit une version Drive inattendue, et le conflit apparaît normalement.
 
-**Ce qui disparaît** : `lib/sync/lan/`, `socket_channel.dart`,
-`webrtc_pairing.dart`, `webrtc_signal.dart`, `sync_protocol.dart`, les écrans
-`peers_screen.dart` et `qr_sync_screen.dart`, et les dépendances `bonsoir`,
-`flutter_webrtc` et `qr_flutter`.
+**Déconnexion** : vide la base en mémoire et revient à l'écran de
+connexion. Si des modifications n'ont pas pu être enregistrées, l'app
+prévient avant.
+
+**Synchro entre appareils (Wi-Fi, QR code)** : désactivée
+(`kLegacySyncEnabled` dans `lib/sync/sync_service.dart`) et ses boutons
+grisés. Son code reste en place jusqu'à la validation de l'étape 2.
+
+**Sauvegarde manuelle** : l'écran de sauvegarde et de restauration du
+fichier SQLite a été supprimé. Drive joue ce rôle.
+
+## Étape 2 : à valider
+
+- **Actualisation automatique** : relire Drive au retour sur l'app et à
+  intervalles réguliers, en ne relisant que les Sheets dont le
+  `modifiedTime` a changé.
+- **Écriture par ligne plutôt que par onglet** : réécrire l'onglet entier
+  est simple, mais élargit la fenêtre où deux appareils s'écrasent.
+- **Supprimer la synchro entre appareils** : `lib/sync/lan/`,
+  `socket_channel.dart`, `webrtc_pairing.dart`, `webrtc_signal.dart`,
+  `sync_protocol.dart`, les écrans `peers_screen.dart`, `qr_sync_screen.dart`,
+  `review_changes_screen.dart` et `sync_history_screen.dart`, et les
+  dépendances `bonsoir`, `flutter_webrtc` et `qr_flutter`.
 
 ## Questions ouvertes
 
-1. **Profils et comptes Google.** Un appareil peut héberger plusieurs
-   profils locaux. Proposition : chaque profil est lié à un compte Google, et
-   l'`ownerId` des contenus créés devient l'identifiant du compte. Il faut
-   alors migrer les `ownerId` existants à la première connexion.
-2. **Le flux de revue des changements** (`review_changes_screen.dart`)
-   n'a plus de sens pour son propre Drive. À supprimer, ou à garder pour les
-   Univers partagés plus tard ?
-3. **Écriture par ligne ou par onglet en phase 2.** Réécrire l'onglet entier
-   est simple, mais élargit la fenêtre où deux appareils s'écrasent.
-   Écrire par ligne demande de connaître le numéro de ligne de chaque `id`.
-4. **Nettoyage des photos orphelines** sur Drive.
-5. **Mobile** : faut-il garder SQLite en base64 pour les photos, ou passer à
-   des fichiers locaux en même temps ?
+1. **Modifications perdues** : si l'enregistrement échoue (jeton expiré,
+   réseau) et que l'onglet est fermé avant de se reconnecter, les
+   modifications en attente sont perdues. Faut-il avertir à la fermeture de
+   l'onglet ?
+2. **Photos en mémoire** : tout est téléchargé au lancement. Pour de
+   grosses collections avec beaucoup de photos, il faudra charger les photos
+   à la demande.
+3. **Nettoyage des photos orphelines** sur Drive.
+4. **`KnownUsers`** (les profils vus via l'ancienne synchro) n'a plus de
+   sens. À supprimer avec l'étape 2 ?
 
 ## Configuration
 
@@ -272,18 +287,18 @@ Une seule fois, dans [Google Cloud Console](https://console.cloud.google.com/) :
 3. Créer un **ID client OAuth de type « Application Web »** avec les
    origines JavaScript autorisées :
    - `https://<compte>.github.io` pour la version hébergée ;
-   - `http://localhost:<port>` pour le développement local.
+   - `http://localhost:7357` pour le développement local.
 4. Pour iOS et Android, créer un ID client par plateforme (voir la
    documentation du package `google_sign_in`).
 
 Le client ID web est passé au build :
 
 ```bash
-flutter run -d chrome --web-port 5000 --dart-define=GOOGLE_CLIENT_ID=<id>.apps.googleusercontent.com
+flutter run -d chrome --web-port 7357 --dart-define=GOOGLE_CLIENT_ID=<id>.apps.googleusercontent.com
 ```
 
 Pour GitHub Pages, ajouter un secret de dépôt `GOOGLE_CLIENT_ID`. Le
 workflow `deploy-web.yml` le transmet à `flutter build web`.
 
-Sans client ID, l'écran « Google Drive » indique que la connexion n'est pas
-configurée, et le reste de l'app fonctionne normalement.
+Sans client ID, l'app affiche que la connexion Google n'est pas configurée
+et ne va pas plus loin.

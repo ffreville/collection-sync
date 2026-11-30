@@ -2,9 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../db/database.dart';
+import '../drive/drive_service.dart';
 import '../sync/repositories.dart';
 import '../sync/sync_service.dart';
-import 'backup_screen.dart';
 import 'conflict_resolution_screen.dart';
 import 'drive_screen.dart';
 import 'global_search_screen.dart';
@@ -61,13 +61,7 @@ class UsersScreen extends StatelessWidget {
                 MaterialPageRoute(builder: (_) => const ConflictResolutionScreen()),
               ),
             ),
-          IconButton(
-            tooltip: 'Google Drive',
-            icon: const Icon(Icons.cloud_outlined),
-            onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute(builder: (_) => const DriveScreen()),
-            ),
-          ),
+          const _DriveStatusButton(),
           IconButton(
             tooltip: kLegacySyncEnabled
                 ? 'Synchroniser'
@@ -78,21 +72,6 @@ class UsersScreen extends StatelessWidget {
                       MaterialPageRoute(builder: (_) => const PeersScreen()),
                     )
                 : null,
-          ),
-          PopupMenuButton<String>(
-            tooltip: 'Plus',
-            onSelected: (_) => Navigator.of(context).push(
-              MaterialPageRoute(builder: (_) => const BackupScreen()),
-            ),
-            itemBuilder: (context) => const [
-              PopupMenuItem(
-                value: 'backup',
-                child: ListTile(
-                  leading: Icon(Icons.save_outlined),
-                  title: Text('Sauvegarde'),
-                ),
-              ),
-            ],
           ),
         ],
       ),
@@ -349,6 +328,30 @@ class _SectionLabel extends StatelessWidget {
               fontWeight: FontWeight.bold,
               letterSpacing: 0.5,
             ),
+      ),
+    );
+  }
+}
+
+/// Google Drive save status at a glance; opens the Drive screen.
+class _DriveStatusButton extends StatelessWidget {
+  const _DriveStatusButton();
+
+  @override
+  Widget build(BuildContext context) {
+    final drive = context.watch<DriveService>();
+    final error = Theme.of(context).colorScheme.error;
+    final (icon, tooltip, color) = switch (drive.saveState) {
+      SaveState.saved => (Icons.cloud_done_outlined, 'Enregistré sur Google Drive', null),
+      SaveState.saving => (Icons.cloud_upload_outlined, 'Enregistrement...', null),
+      SaveState.failed => (Icons.cloud_off_outlined, 'Échec de l’enregistrement', error),
+      SaveState.needsReconnect => (Icons.cloud_off_outlined, 'Reconnexion à Google requise', error),
+    };
+    return IconButton(
+      tooltip: tooltip,
+      icon: Icon(icon, color: color),
+      onPressed: () => Navigator.of(context).push(
+        MaterialPageRoute(builder: (_) => const DriveScreen()),
       ),
     );
   }

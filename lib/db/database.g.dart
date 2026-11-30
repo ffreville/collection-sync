@@ -301,8 +301,44 @@ class $ProfilesTable extends Profiles with TableInfo<$ProfilesTable, Profile> {
     type: DriftSqlType.dateTime,
     requiredDuringInsert: true,
   );
+  static const VerificationMeta _deletedMeta = const VerificationMeta(
+    'deleted',
+  );
   @override
-  List<GeneratedColumn> get $columns => [id, name, createdAt];
+  late final GeneratedColumn<bool> deleted = GeneratedColumn<bool>(
+    'deleted',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("deleted" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
+  );
+  static const VerificationMeta _savedToDriveMeta = const VerificationMeta(
+    'savedToDrive',
+  );
+  @override
+  late final GeneratedColumn<bool> savedToDrive = GeneratedColumn<bool>(
+    'saved_to_drive',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("saved_to_drive" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    name,
+    createdAt,
+    deleted,
+    savedToDrive,
+  ];
   @override
   String get aliasedName => _alias ?? actualTableName;
   @override
@@ -336,6 +372,21 @@ class $ProfilesTable extends Profiles with TableInfo<$ProfilesTable, Profile> {
     } else if (isInserting) {
       context.missing(_createdAtMeta);
     }
+    if (data.containsKey('deleted')) {
+      context.handle(
+        _deletedMeta,
+        deleted.isAcceptableOrUnknown(data['deleted']!, _deletedMeta),
+      );
+    }
+    if (data.containsKey('saved_to_drive')) {
+      context.handle(
+        _savedToDriveMeta,
+        savedToDrive.isAcceptableOrUnknown(
+          data['saved_to_drive']!,
+          _savedToDriveMeta,
+        ),
+      );
+    }
     return context;
   }
 
@@ -357,6 +408,14 @@ class $ProfilesTable extends Profiles with TableInfo<$ProfilesTable, Profile> {
         DriftSqlType.dateTime,
         data['${effectivePrefix}created_at'],
       )!,
+      deleted: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}deleted'],
+      )!,
+      savedToDrive: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}saved_to_drive'],
+      )!,
     );
   }
 
@@ -370,10 +429,20 @@ class Profile extends DataClass implements Insertable<Profile> {
   final String id;
   final String name;
   final DateTime createdAt;
+
+  /// Soft deletion, so the deletion reaches Google Drive too.
+  final bool deleted;
+
+  /// Whether Drive already has this profile as it is now — see
+  /// lib/drive/drive_store.dart. Profiles aren't versioned like the other
+  /// entities: they are only ever created or deleted.
+  final bool savedToDrive;
   const Profile({
     required this.id,
     required this.name,
     required this.createdAt,
+    required this.deleted,
+    required this.savedToDrive,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -381,6 +450,8 @@ class Profile extends DataClass implements Insertable<Profile> {
     map['id'] = Variable<String>(id);
     map['name'] = Variable<String>(name);
     map['created_at'] = Variable<DateTime>(createdAt);
+    map['deleted'] = Variable<bool>(deleted);
+    map['saved_to_drive'] = Variable<bool>(savedToDrive);
     return map;
   }
 
@@ -389,6 +460,8 @@ class Profile extends DataClass implements Insertable<Profile> {
       id: Value(id),
       name: Value(name),
       createdAt: Value(createdAt),
+      deleted: Value(deleted),
+      savedToDrive: Value(savedToDrive),
     );
   }
 
@@ -401,6 +474,8 @@ class Profile extends DataClass implements Insertable<Profile> {
       id: serializer.fromJson<String>(json['id']),
       name: serializer.fromJson<String>(json['name']),
       createdAt: serializer.fromJson<DateTime>(json['createdAt']),
+      deleted: serializer.fromJson<bool>(json['deleted']),
+      savedToDrive: serializer.fromJson<bool>(json['savedToDrive']),
     );
   }
   @override
@@ -410,19 +485,33 @@ class Profile extends DataClass implements Insertable<Profile> {
       'id': serializer.toJson<String>(id),
       'name': serializer.toJson<String>(name),
       'createdAt': serializer.toJson<DateTime>(createdAt),
+      'deleted': serializer.toJson<bool>(deleted),
+      'savedToDrive': serializer.toJson<bool>(savedToDrive),
     };
   }
 
-  Profile copyWith({String? id, String? name, DateTime? createdAt}) => Profile(
+  Profile copyWith({
+    String? id,
+    String? name,
+    DateTime? createdAt,
+    bool? deleted,
+    bool? savedToDrive,
+  }) => Profile(
     id: id ?? this.id,
     name: name ?? this.name,
     createdAt: createdAt ?? this.createdAt,
+    deleted: deleted ?? this.deleted,
+    savedToDrive: savedToDrive ?? this.savedToDrive,
   );
   Profile copyWithCompanion(ProfilesCompanion data) {
     return Profile(
       id: data.id.present ? data.id.value : this.id,
       name: data.name.present ? data.name.value : this.name,
       createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
+      deleted: data.deleted.present ? data.deleted.value : this.deleted,
+      savedToDrive: data.savedToDrive.present
+          ? data.savedToDrive.value
+          : this.savedToDrive,
     );
   }
 
@@ -431,37 +520,47 @@ class Profile extends DataClass implements Insertable<Profile> {
     return (StringBuffer('Profile(')
           ..write('id: $id, ')
           ..write('name: $name, ')
-          ..write('createdAt: $createdAt')
+          ..write('createdAt: $createdAt, ')
+          ..write('deleted: $deleted, ')
+          ..write('savedToDrive: $savedToDrive')
           ..write(')'))
         .toString();
   }
 
   @override
-  int get hashCode => Object.hash(id, name, createdAt);
+  int get hashCode => Object.hash(id, name, createdAt, deleted, savedToDrive);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       (other is Profile &&
           other.id == this.id &&
           other.name == this.name &&
-          other.createdAt == this.createdAt);
+          other.createdAt == this.createdAt &&
+          other.deleted == this.deleted &&
+          other.savedToDrive == this.savedToDrive);
 }
 
 class ProfilesCompanion extends UpdateCompanion<Profile> {
   final Value<String> id;
   final Value<String> name;
   final Value<DateTime> createdAt;
+  final Value<bool> deleted;
+  final Value<bool> savedToDrive;
   final Value<int> rowid;
   const ProfilesCompanion({
     this.id = const Value.absent(),
     this.name = const Value.absent(),
     this.createdAt = const Value.absent(),
+    this.deleted = const Value.absent(),
+    this.savedToDrive = const Value.absent(),
     this.rowid = const Value.absent(),
   });
   ProfilesCompanion.insert({
     required String id,
     required String name,
     required DateTime createdAt,
+    this.deleted = const Value.absent(),
+    this.savedToDrive = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : id = Value(id),
        name = Value(name),
@@ -470,12 +569,16 @@ class ProfilesCompanion extends UpdateCompanion<Profile> {
     Expression<String>? id,
     Expression<String>? name,
     Expression<DateTime>? createdAt,
+    Expression<bool>? deleted,
+    Expression<bool>? savedToDrive,
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
       if (name != null) 'name': name,
       if (createdAt != null) 'created_at': createdAt,
+      if (deleted != null) 'deleted': deleted,
+      if (savedToDrive != null) 'saved_to_drive': savedToDrive,
       if (rowid != null) 'rowid': rowid,
     });
   }
@@ -484,12 +587,16 @@ class ProfilesCompanion extends UpdateCompanion<Profile> {
     Value<String>? id,
     Value<String>? name,
     Value<DateTime>? createdAt,
+    Value<bool>? deleted,
+    Value<bool>? savedToDrive,
     Value<int>? rowid,
   }) {
     return ProfilesCompanion(
       id: id ?? this.id,
       name: name ?? this.name,
       createdAt: createdAt ?? this.createdAt,
+      deleted: deleted ?? this.deleted,
+      savedToDrive: savedToDrive ?? this.savedToDrive,
       rowid: rowid ?? this.rowid,
     );
   }
@@ -506,6 +613,12 @@ class ProfilesCompanion extends UpdateCompanion<Profile> {
     if (createdAt.present) {
       map['created_at'] = Variable<DateTime>(createdAt.value);
     }
+    if (deleted.present) {
+      map['deleted'] = Variable<bool>(deleted.value);
+    }
+    if (savedToDrive.present) {
+      map['saved_to_drive'] = Variable<bool>(savedToDrive.value);
+    }
     if (rowid.present) {
       map['rowid'] = Variable<int>(rowid.value);
     }
@@ -518,6 +631,8 @@ class ProfilesCompanion extends UpdateCompanion<Profile> {
           ..write('id: $id, ')
           ..write('name: $name, ')
           ..write('createdAt: $createdAt, ')
+          ..write('deleted: $deleted, ')
+          ..write('savedToDrive: $savedToDrive, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -3663,12 +3778,16 @@ typedef $$ProfilesTableCreateCompanionBuilder = ProfilesCompanion Function({
   required String id,
   required String name,
   required DateTime createdAt,
+  Value<bool> deleted,
+  Value<bool> savedToDrive,
   Value<int> rowid,
 });
 typedef $$ProfilesTableUpdateCompanionBuilder = ProfilesCompanion Function({
   Value<String> id,
   Value<String> name,
   Value<DateTime> createdAt,
+  Value<bool> deleted,
+  Value<bool> savedToDrive,
   Value<int> rowid,
 });
 
@@ -3693,6 +3812,16 @@ class $$ProfilesTableFilterComposer
 
   ColumnFilters<DateTime> get createdAt => $composableBuilder(
     column: $table.createdAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get deleted => $composableBuilder(
+    column: $table.deleted,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get savedToDrive => $composableBuilder(
+    column: $table.savedToDrive,
     builder: (column) => ColumnFilters(column),
   );
 }
@@ -3720,6 +3849,16 @@ class $$ProfilesTableOrderingComposer
     column: $table.createdAt,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<bool> get deleted => $composableBuilder(
+    column: $table.deleted,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get savedToDrive => $composableBuilder(
+    column: $table.savedToDrive,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$ProfilesTableAnnotationComposer
@@ -3739,6 +3878,14 @@ class $$ProfilesTableAnnotationComposer
 
   GeneratedColumn<DateTime> get createdAt =>
       $composableBuilder(column: $table.createdAt, builder: (column) => column);
+
+  GeneratedColumn<bool> get deleted =>
+      $composableBuilder(column: $table.deleted, builder: (column) => column);
+
+  GeneratedColumn<bool> get savedToDrive => $composableBuilder(
+    column: $table.savedToDrive,
+    builder: (column) => column,
+  );
 }
 
 class $$ProfilesTableTableManager
@@ -3772,11 +3919,15 @@ class $$ProfilesTableTableManager
                 Value<String> id = const Value.absent(),
                 Value<String> name = const Value.absent(),
                 Value<DateTime> createdAt = const Value.absent(),
+                Value<bool> deleted = const Value.absent(),
+                Value<bool> savedToDrive = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => ProfilesCompanion(
                 id: id,
                 name: name,
                 createdAt: createdAt,
+                deleted: deleted,
+                savedToDrive: savedToDrive,
                 rowid: rowid,
               ),
           createCompanionCallback:
@@ -3784,11 +3935,15 @@ class $$ProfilesTableTableManager
                 required String id,
                 required String name,
                 required DateTime createdAt,
+                Value<bool> deleted = const Value.absent(),
+                Value<bool> savedToDrive = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => ProfilesCompanion.insert(
                 id: id,
                 name: name,
                 createdAt: createdAt,
+                deleted: deleted,
+                savedToDrive: savedToDrive,
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0

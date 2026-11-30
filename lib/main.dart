@@ -6,8 +6,7 @@ import 'drive/drive_service.dart';
 import 'sync/device_identity.dart';
 import 'sync/sync_service.dart';
 import 'theme.dart';
-import 'ui/onboarding_screen.dart';
-import 'ui/users_screen.dart';
+import 'ui/app_gate.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -46,9 +45,7 @@ class CollectionSyncApp extends StatelessWidget {
             theme: AppTheme.light(),
             darkTheme: AppTheme.dark(),
             themeMode: ThemeMode.system,
-            home: services.sync.identity.isOnboarded
-                ? const UsersScreen()
-                : const OnboardingScreen(),
+            home: const AppGate(),
           ),
         );
       },
@@ -63,18 +60,16 @@ class _AppServices {
 
   _AppServices(this.db, this.sync, this.drive);
 
+  /// The database starts empty, in memory: [DriveService] fills it from
+  /// Google Drive once signed in, and resolves the active profile then.
   static Future<_AppServices> init() async {
     final db = AppDatabase();
     final identity = await DeviceIdentity.load();
-    if (identity.id.isNotEmpty) {
-      final profile = await db.profileById(identity.id);
-      if (profile != null) {
-        await identity.setActiveProfile(profile);
-      }
-    }
     final sync = SyncService(db: db, identity: identity);
     await sync.start();
-    final drive = DriveService(db: db, identity: identity);
+    final drive = DriveService(db: db, sync: sync);
+    // Not awaited: the gate shows the sign-in or loading screen meanwhile.
+    drive.start();
     return _AppServices(db, sync, drive);
   }
 }

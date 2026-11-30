@@ -1,30 +1,37 @@
 # CollectionSync
 
-Application Flutter (iOS/Android, et une version web) pour gérer des
-collections d'objets, avec synchronisation **directe entre appareils sur le
-même réseau Wi-Fi, sans serveur**.
+Application Flutter (version web, et iOS/Android) pour gérer des
+collections d'objets. Les données sont enregistrées dans le **Google Drive**
+de l'utilisateur : un Google Sheet par collection, les photos en fichiers à
+côté. Il faut se connecter avec un compte Google pour utiliser l'app.
 
 Le concept complet (Utilisateurs → Univers → Collections à schéma libre →
 Objets) est détaillé dans [docs/spec-universes-collections.md](docs/spec-universes-collections.md).
 Des maquettes visuelles existent aussi dans [design/collectionsync/](design/collectionsync/), et
 l'icône/écran de lancement dans [design/collectionsync-icon/](design/collectionsync-icon/).
 
-## Stockage Google Drive (en cours)
+## Stockage Google Drive
 
-Les données peuvent être enregistrées dans le Google Drive de l'utilisateur,
-dans un dossier « CollectionSync », avec un Google Sheet par collection.
-Pour l'instant, l'enregistrement et le chargement se lancent à la main
-depuis l'écran « Google Drive » (icône nuage). La synchro entre appareils
-(Wi-Fi et QR code) est désactivée pendant sa refonte autour de Drive
-(`kLegacySyncEnabled` dans `lib/sync/sync_service.dart`).
+- **Connexion obligatoire** : l'app ne s'ouvre qu'une fois connectée à
+  Google (scope `drive.file` : elle ne voit que les fichiers qu'elle crée).
+- **Drive est la source** : la base SQLite (drift) ne vit qu'en mémoire.
+  Elle est remplie depuis Drive à chaque lancement, et chaque modification
+  est enregistrée sur Drive 1,5 seconde après (`lib/drive/`). Pas d'usage
+  hors ligne, et pas de migration de schéma.
+- **Plusieurs appareils** : « Actualiser depuis Drive » récupère ce qui a
+  été modifié ailleurs. Un élément modifié des deux côtés passe par l'écran
+  de résolution des conflits.
 
 Conception, format des Sheets et configuration du client OAuth Google :
 [docs/design-google-drive-storage.md](docs/design-google-drive-storage.md).
 
-## Comment ça marche
+La synchro directe entre appareils décrite ci-dessous (Wi-Fi, QR code) est
+**désactivée** pendant sa refonte (`kLegacySyncEnabled` dans
+`lib/sync/sync_service.dart`). Son code est encore là.
 
-- **Stockage local** : chaque appareil garde ses données dans une base
-  SQLite embarquée (`lib/db/database.dart`, via [drift](https://drift.simonbinder.eu/)) :
+## Synchro entre appareils (désactivée)
+
+- **Base locale** : `lib/db/database.dart`, via [drift](https://drift.simonbinder.eu/) :
   `Universes`, `Collections` (avec un schéma de champs en JSON) et `Items`.
 - **Découverte** : les appareils s'annoncent et se trouvent sur le réseau
   local via mDNS/Bonjour (`lib/sync/sync_service.dart`, via le package
@@ -151,54 +158,35 @@ dart run flutter_native_splash:create
 ## Version web (pour les iPhone sans compte développeur)
 
 La même application tourne dans un navigateur : `flutter build web`. La base
-SQLite y est compilée en WebAssembly et stockée dans le navigateur
-(`lib/db/connection/web.dart`), et la synchro passe par l'appairage QR code.
-Deux fichiers de `web/` sont nécessaires :
-
-- `sqlite3.wasm` : récupéré depuis la [release GitHub de sqlite3.dart](https://github.com/simolus3/sqlite3.dart/releases)
-  correspondant à la version du package `sqlite3` dans `pubspec.lock`. À
-  mettre à jour en même temps que ce package.
-- `drift_worker.js` : compilé depuis `tool/drift_worker.dart`. À regénérer
-  après une mise à jour de drift :
-
-```bash
-dart compile js -O4 -o web/drift_worker.js tool/drift_worker.dart
-```
+SQLite y est compilée en WebAssembly et gardée en mémoire
+(`lib/db/connection/web.dart`). Elle a besoin de `web/sqlite3.wasm`, récupéré
+depuis la [release GitHub de sqlite3.dart](https://github.com/simolus3/sqlite3.dart/releases)
+correspondant à la version du package `sqlite3` dans `pubspec.lock`. À mettre
+à jour en même temps que ce package.
 
 **Hébergement** : le workflow `.github/workflows/deploy-web.yml` publie le
 site sur GitHub Pages à chaque push sur `main`. Pour l'activer, aller dans
 Settings → Pages → Source : « GitHub Actions ». Pages sur un dépôt privé
 demande un compte GitHub payant. Le HTTPS de Pages est indispensable : la
-caméra et le stockage persistant ne marchent pas en HTTP.
+caméra et la connexion Google ne marchent pas en HTTP. Le secret de dépôt
+`GOOGLE_CLIENT_ID` doit contenir le client OAuth Google.
 
 **Sur iPhone** : ouvrir le site dans Safari, puis Partager → « Sur l'écran
-d'accueil ». Installée ainsi, l'app est à l'abri du nettoyage automatique
-des données que Safari applique aux sites peu visités.
+d'accueil ».
 
 Limites de la version web :
 
-- pas de découverte automatique : toujours passer par le QR code ;
-- pas de sauvegarde/restauration de fichier : la base vit dans le stockage
-  du navigateur ;
+- il faut cliquer sur « Se connecter avec Google » à chaque ouverture, et
+  se reconnecter au bout d'une heure environ (le jeton Google expire) ;
 - la recherche de code-barres peut échouer si l'API interrogée refuse les
-  requêtes venant d'un navigateur (CORS) ;
-- le réseau doit autoriser le mDNS : les navigateurs masquent l'adresse IP
-  locale derrière un nom `xxx.local`, que l'autre appareil doit résoudre.
+  requêtes venant d'un navigateur (CORS).
 
 ## Limites connues (MVP)
 
-- La synchronisation ne fonctionne que sur le même réseau local (même
-  Wi-Fi) — c'est un choix volontaire, pas une limitation technique de
-  Flutter.
+- Pas d'usage hors ligne : sans connexion à Google, l'app ne s'ouvre pas.
+- Tout, photos comprises, est chargé en mémoire au lancement.
 - Pas de suppression physique des tombstones (entités supprimées) : elles
-  restent en base, marquées `deleted`, pour que la suppression puisse se
-  synchroniser correctement.
-- Le champ `photo` est envoyé en base64 dans le protocole de synchro (image
-  compressée côté client via `image_picker`) ; un type `file` générique
-  (pièce jointe de taille libre) est prévu mais pas encore implémenté — voir
-  §5 du document de spec.
-- Un `User` = une identité par installation de l'app ; un même humain sur
-  deux appareils compte comme deux utilisateurs distincts pour l'instant.
-- Les données sont amenées à être réinitialisées (`flutter clean` /
-  désinstallation) pendant le développement — pas de migration de schéma
-  n'est maintenue tant que le modèle bouge.
+  restent sur Drive, marquées `deleted`, pour que la suppression atteigne
+  les autres appareils.
+- Si l'enregistrement échoue et que l'app est fermée avant de se
+  reconnecter, les modifications en attente sont perdues.

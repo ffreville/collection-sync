@@ -68,6 +68,24 @@ class GoogleAuthService extends ChangeNotifier {
     }
   }
 
+  /// Reconnects without any prompt when the platform allows it (mobile,
+  /// after a previous sign-in). Returns whether a token is now available.
+  /// The web always needs [connect] from a button.
+  Future<bool> trySilent() async {
+    if (!isConfigured) return false;
+    try {
+      await _ensureInitialized();
+      final signIn = GoogleSignIn.instance;
+      if (!signIn.supportsAuthenticate()) return false;
+      _account = await signIn.attemptLightweightAuthentication();
+      if (_account == null) return false;
+      await accessToken();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// Asks for the Drive authorization. Must be called from a user gesture:
   /// on the web it opens Google's popup.
   Future<void> connect() async {

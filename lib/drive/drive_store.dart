@@ -3,6 +3,7 @@ import 'package:drift/drift.dart';
 import '../db/database.dart';
 import '../models/field_schema.dart';
 import '../sync/collection_payload.dart';
+import '../sync/conflicts.dart';
 import '../sync/entities.dart';
 import '../sync/item_payload.dart';
 import '../sync/universe_payload.dart';
@@ -20,38 +21,26 @@ const _role = 'csRole';
 const _idKey = 'csId';
 const _universeIdKey = 'csUniverseId';
 const _hashKey = 'csHash';
-const _ownerIdKey = 'csOwnerId';
-const _ownerNameKey = 'csOwnerName';
 
-/// The Drive belongs to another local profile than the one saving.
-class DriveOwnerMismatch implements Exception {
-  final String ownerName;
-  DriveOwnerMismatch(this.ownerName);
-  @override
-  String toString() =>
-      'Ce Drive contient les données du profil « $ownerName ». '
-      'Activez ce profil pour enregistrer.';
-}
-
-/// What a save or load did, for the status line.
+/// What a save or load did.
 class DriveReport {
   /// Entities written to Drive (save) or applied locally (load).
   int changed = 0;
 
-  /// Save: entities left as they are on Drive because Drive has a newer
-  /// version — load first. Load: local entities newer than Drive's — save
-  /// to send them.
-  int newerOnOtherSide = 0;
+  /// Save only: entities Drive has a newer version of. Their Drive version
+  /// is kept; a load brings it here.
+  int newerOnDrive = 0;
 
-  /// Changed on both sides since they last agreed. Left untouched on both
-  /// sides for now (resolution comes with the Drive sync, phase 2).
-  int conflicts = 0;
+  /// Changed on both sides since they last agreed. A save leaves Drive's
+  /// version alone; a load returns them in [conflicts] for the user to pick.
+  int conflictCount = 0;
 
   int filesUploaded = 0;
   int filesDownloaded = 0;
 
-  /// Load only: the Drive's owner wasn't a profile on this device yet.
-  bool profileCreated = false;
+  final universeConflicts = <UniverseConflict>[];
+  final collectionConflicts = <CollectionConflict>[];
+  final itemConflicts = <ItemConflict>[];
 }
 
 /// Where everything the app created on Drive is, found by appProperties.
@@ -111,10 +100,9 @@ class _Pair<T extends SyncEntity> {
   String get id => (local ?? remote)!.id;
 }
 
-List<_Pair<T>> _pair<T extends SyncEntity>(
-  Map<String, ({T payload, String? driveVersionId})> local,
-  List<T> remote,
-) {
+typedef _Local<T> = Map<String, ({T payload, String? driveVersionId})>;
+
+List<_Pair<T>> _pair<T extends SyncEntity>(_Local<T> local, List<T> remote) {
   final remoteById = {for (final r in remote) r.id: r};
   final ids = {...local.keys, ...remoteById.keys};
   return [
@@ -123,49 +111,79 @@ List<_Pair<T>> _pair<T extends SyncEntity>(
   ];
 }
 
-/// Saves a profile's content to Google Drive and loads it back — phase 1 of
-/// docs/design-google-drive-storage.md. Neither operation ever overwrites a
-/// newer version on the other side: entities changed on both sides are
-/// counted as conflicts and left alone.
+/// Google Drive is where the data lives; the local database is an in-memory
+/// copy, filled by [load] at launch and written back by [save] after each
+/// change — see docs/design-google-drive-storage.md. Neither operation
+/// overwrites a newer version on the other side.
 class DriveStore {
   final AppDatabase db;
   final DriveBackend drive;
 
   DriveStore({required this.db, required this.drive});
 
+  /// Whether anything local isn't on Drive yet — checked before each
+  /// automatic save, so an idle app makes no Drive call.
+  Future<bool> hasLocalChanges() async {
+    final profile = await (db.select(db.profiles)
+          ..where((t) => t.savedToDrive.equals(false))
+          ..limit(1))
+        .getSingleOrNull();
+    if (profile != null) return true;
+    final universe = await (db.select(db.universes)
+          ..where((t) => t.driveVersionId.isNull() | t.driveVersionId.equalsExp(t.versionId).not())
+          ..limit(1))
+        .getSingleOrNull();
+    if (universe != null) return true;
+    final collection = await (db.select(db.collections)
+          ..where((t) => t.driveVersionId.isNull() | t.driveVersionId.equalsExp(t.versionId).not())
+          ..limit(1))
+        .getSingleOrNull();
+    if (collection != null) return true;
+    final item = await (db.select(db.items)
+          ..where((t) => t.driveVersionId.isNull() | t.driveVersionId.equalsExp(t.versionId).not())
+          ..limit(1))
+        .getSingleOrNull();
+    return item != null;
+  }
+
+  Future<_Local<UniversePayload>> _localUniverses() async => {
+        for (final row in await db.select(db.universes).get())
+          row.id: (payload: UniversePayload.fromRow(row), driveVersionId: row.driveVersionId),
+      };
+
+  Future<_Local<CollectionPayload>> _localCollections() async => {
+        for (final row in await db.select(db.collections).get())
+          row.id: (payload: CollectionPayload.fromRow(row), driveVersionId: row.driveVersionId),
+      };
+
+  Future<_Local<ItemPayload>> _localItems(String collectionId) async => {
+        for (final row
+            in await (db.select(db.items)..where((t) => t.collectionId.equals(collectionId))).get())
+          row.id: (payload: ItemPayload.fromRow(row), driveVersionId: row.driveVersionId),
+      };
+
   // ------------------------------------------------------------------ Save
 
-  Future<DriveReport> save({required String ownerId, required String ownerName}) async {
+  Future<DriveReport> save() async {
     final report = DriveReport();
     final inv = _Inventory(await drive.listFiles());
 
     final root = inv.root ??
-        await drive.createFolder(
-          name: kRootFolderName,
-          appProperties: {
-            _role: 'root',
-            _ownerIdKey: ownerId,
-            _ownerNameKey: ownerName,
-          },
-        );
-    final rootOwner = root.appProperties[_ownerIdKey];
-    if (rootOwner != null && rootOwner != ownerId) {
-      throw DriveOwnerMismatch(root.appProperties[_ownerNameKey] ?? rootOwner);
-    }
+        await drive.createFolder(name: kRootFolderName, appProperties: const {_role: 'root'});
 
     final indexExisted = inv.index != null;
     final index = inv.index ??
         await drive.createSpreadsheet(
           name: kIndexName,
           parentId: root.id,
-          tabs: const [kUniversesTab, kCollectionsTab],
+          tabs: const [kProfilesTab, kUniversesTab, kCollectionsTab],
           appProperties: const {_role: 'index'},
         );
-    final remoteUniverses =
-        indexExisted ? decodeUniverses(await drive.readTab(index.id, kUniversesTab)) : <UniversePayload>[];
-    final remoteCollections = indexExisted
-        ? decodeCollections(await drive.readTab(index.id, kCollectionsTab))
-        : <CollectionPayload>[];
+    Future<List<List<Object?>>> readIndex(String tab) async =>
+        indexExisted ? drive.readTab(index.id, tab) : const [];
+    final remoteProfiles = decodeProfiles(await readIndex(kProfilesTab));
+    final remoteUniverses = decodeUniverses(await readIndex(kUniversesTab));
+    final remoteCollections = decodeCollections(await readIndex(kCollectionsTab));
 
     final confirmedUniverses = <String, String>{};
     final confirmedCollections = <String, String>{};
@@ -183,20 +201,26 @@ class DriveStore {
           confirmed[pair.id] = pair.local!.versionId;
           return pair.local!;
         case DriveMerge.takeRemote:
-          report.newerOnOtherSide++;
+          report.newerOnDrive++;
           return pair.remote!;
         case DriveMerge.conflict:
-          report.conflicts++;
+          report.conflictCount++;
           return pair.remote!;
       }
     }
 
+    // Profiles: only ever created or deleted, so the union, deletion winning.
+    final localProfiles = await db.select(db.profiles).get();
+    final profilesChanged = localProfiles.any((p) => !p.savedToDrive);
+    final outProfiles = {for (final p in remoteProfiles) p.id: p};
+    for (final local in localProfiles) {
+      final remote = outProfiles[local.id];
+      outProfiles[local.id] =
+          local.copyWith(deleted: local.deleted || (remote?.deleted ?? false));
+    }
+
     // Universes.
-    final localUniverses = {
-      for (final row in await (db.select(db.universes)..where((t) => t.ownerId.equals(ownerId))).get())
-        row.id: (payload: UniversePayload.fromRow(row), driveVersionId: row.driveVersionId),
-    };
-    final universePairs = _pair(localUniverses, remoteUniverses);
+    final universePairs = _pair(await _localUniverses(), remoteUniverses);
     final outUniverses = [for (final pair in universePairs) resolve(pair, confirmedUniverses)];
     final universeById = {for (final u in outUniverses) u.id: u};
 
@@ -219,7 +243,6 @@ class DriveStore {
       if (!universe.deleted) await universeFolder(universe.id);
     }
 
-    // Uploads a blob into its universe's Photos folder, once per content.
     Future<DriveFile> photosFolder(String universeId) async {
       final existing = inv.photoFolders[universeId];
       if (existing != null) return existing;
@@ -232,6 +255,7 @@ class DriveStore {
       return inv.photoFolders[universeId] = created;
     }
 
+    // Uploads a blob into its universe's Photos folder, once per content.
     BlobUploader uploaderFor(String universeId) => (Uint8List bytes, String hash) async {
           final folder = await photosFolder(universeId);
           final known = inv.blobs[folder.id]?[hash];
@@ -250,11 +274,7 @@ class DriveStore {
         };
 
     // Collections.
-    final localCollections = {
-      for (final row in await (db.select(db.collections)..where((t) => t.ownerId.equals(ownerId))).get())
-        row.id: (payload: CollectionPayload.fromRow(row), driveVersionId: row.driveVersionId),
-    };
-    final collectionPairs = _pair(localCollections, remoteCollections);
+    final collectionPairs = _pair(await _localCollections(), remoteCollections);
     final outCollections = <CollectionPayload>[];
     final collectionChanged = <String>{};
     for (final pair in collectionPairs) {
@@ -263,6 +283,7 @@ class DriveStore {
     }
 
     // Items, one Sheet per collection.
+    var anySheetWritten = false;
     for (final collection in outCollections) {
       var sheet = inv.collectionSheets[collection.id];
       final sheetExisted = sheet != null;
@@ -283,13 +304,7 @@ class DriveStore {
       final remoteItems = sheetExisted
           ? decodeItems(await drive.readTab(sheet.id, kItemsTab), collectionId: collection.id)
           : <ItemPayload>[];
-      final localItems = {
-        for (final row in await (db.select(db.items)
-                  ..where((t) => t.collectionId.equals(collection.id) & t.ownerId.equals(ownerId)))
-                .get())
-          row.id: (payload: ItemPayload.fromRow(row), driveVersionId: row.driveVersionId),
-      };
-      final itemPairs = _pair(localItems, remoteItems);
+      final itemPairs = _pair(await _localItems(collection.id), remoteItems);
       final schema = _schemaOf(collection);
       final outItems = <ItemPayload>[];
       var anyItemChanged = false;
@@ -312,46 +327,50 @@ class DriveStore {
       }
       outItems.sort(_byName);
       await drive.writeTabs(sheet.id, {kItemsTab: encodeItems(outItems, schema)});
+      anySheetWritten = true;
     }
 
     // The index last, once every Sheet it points to is written.
-    outUniverses.sort(_byName);
-    outCollections.sort(_byName);
-    await drive.writeTabs(index.id, {
-      kUniversesTab: encodeUniverses(outUniverses),
-      kCollectionsTab: encodeCollections(outCollections),
-    });
+    final indexChanged = !indexExisted ||
+        profilesChanged ||
+        universePairs.any((p) => p.merge == DriveMerge.keepLocal) ||
+        collectionChanged.isNotEmpty ||
+        anySheetWritten;
+    if (indexChanged) {
+      outUniverses.sort(_byName);
+      outCollections.sort(_byName);
+      final profiles = outProfiles.values.toList()
+        ..sort((a, b) => a.createdAt.compareTo(b.createdAt));
+      await drive.writeTabs(index.id, {
+        kProfilesTab: encodeProfiles(profiles),
+        kUniversesTab: encodeUniverses(outUniverses),
+        kCollectionsTab: encodeCollections(outCollections),
+      });
+    }
 
-    await _confirm(confirmedUniverses, confirmedCollections, confirmedItems);
+    await db.transaction(() async {
+      for (final p in localProfiles.where((p) => !p.savedToDrive)) {
+        await (db.update(db.profiles)
+              ..where((t) => t.id.equals(p.id) & t.deleted.equals(p.deleted)))
+            .write(const ProfilesCompanion(savedToDrive: Value(true)));
+      }
+      await _confirm(confirmedUniverses, confirmedCollections, confirmedItems);
+    });
     return report;
   }
 
   // ------------------------------------------------------------------ Load
 
-  /// Returns the Drive owner's profile id along with the report, so the UI
-  /// can offer to switch to it when it was just created.
-  Future<({DriveReport report, String ownerId, String ownerName})> load() async {
+  /// Brings Drive's newer versions into the local database. Entities changed
+  /// on both sides come back in the report's conflict lists, with the Drive
+  /// version in local form, ready for ConflictResolutionScreen.
+  Future<DriveReport> load() async {
     final report = DriveReport();
     final inv = _Inventory(await drive.listFiles());
-    final root = inv.root;
-    final ownerId = root?.appProperties[_ownerIdKey];
-    if (root == null || ownerId == null) {
-      throw DriveException('Aucune donnée CollectionSync sur ce Drive pour le moment.');
-    }
-    final ownerName = root.appProperties[_ownerNameKey] ?? 'Profil Drive';
-
-    if (await db.profileById(ownerId) == null) {
-      await db.into(db.profiles).insert(ProfilesCompanion.insert(
-            id: ownerId,
-            name: ownerName,
-            createdAt: DateTime.now().toUtc(),
-          ));
-      report.profileCreated = true;
-    }
-
     final index = inv.index;
-    if (index == null) return (report: report, ownerId: ownerId, ownerName: ownerName);
+    if (index == null) return report; // a brand new Drive
 
+    final remoteProfiles = decodeProfiles(await drive.readTab(index.id, kProfilesTab));
     final remoteUniverses = decodeUniverses(await drive.readTab(index.id, kUniversesTab));
     final remoteCollections = decodeCollections(await drive.readTab(index.id, kCollectionsTab));
 
@@ -359,7 +378,21 @@ class DriveStore {
     final confirmedCollections = <String, String>{};
     final confirmedItems = <String, String>{};
 
-    /// Whether [pair]'s Drive version should be written locally.
+    for (final remote in remoteProfiles) {
+      final local = await (db.select(db.profiles)..where((t) => t.id.equals(remote.id)))
+          .getSingleOrNull();
+      if (local == null) {
+        if (remote.deleted) continue;
+        await db.into(db.profiles).insert(remote);
+        report.changed++;
+      } else if (remote.deleted && !local.deleted) {
+        await db.update(db.profiles).replace(local.copyWith(deleted: true, savedToDrive: true));
+        report.changed++;
+      }
+    }
+
+    /// Whether [pair]'s Drive version should be written locally. Records
+    /// what's already in agreement in [confirmed].
     bool shouldApply<T extends SyncEntity>(_Pair<T> pair, Map<String, String> confirmed) {
       switch (pair.merge) {
         case DriveMerge.takeRemote:
@@ -371,22 +404,18 @@ class DriveStore {
           confirmed[pair.id] = pair.local!.versionId;
           return false;
         case DriveMerge.keepLocal:
-          // Content of another profile isn't involved here (only the Drive
-          // owner's rows are paired), so this is always ours to save.
-          if (pair.remote != null) report.newerOnOtherSide++;
-          return false;
+          return false; // the next save sends it
         case DriveMerge.conflict:
-          report.conflicts++;
+          report.conflictCount++;
           return false;
       }
     }
 
-    final localUniverses = {
-      for (final row in await (db.select(db.universes)..where((t) => t.ownerId.equals(ownerId))).get())
-        row.id: (payload: UniversePayload.fromRow(row), driveVersionId: row.driveVersionId),
-    };
-    for (final pair in _pair(localUniverses, remoteUniverses)) {
-      if (pair.remote == null) continue; // local-only: nothing to load
+    for (final pair in _pair(await _localUniverses(), remoteUniverses)) {
+      if (pair.remote == null) continue;
+      if (pair.merge == DriveMerge.conflict) {
+        report.universeConflicts.add(UniverseConflict(local: pair.local!, remote: pair.remote!));
+      }
       if (!shouldApply(pair, confirmedUniverses)) continue;
       final remote = pair.remote!;
       await db.into(db.universes).insertOnConflictUpdate(
@@ -394,12 +423,12 @@ class DriveStore {
           );
     }
 
-    final localCollections = {
-      for (final row in await (db.select(db.collections)..where((t) => t.ownerId.equals(ownerId))).get())
-        row.id: (payload: CollectionPayload.fromRow(row), driveVersionId: row.driveVersionId),
-    };
-    for (final pair in _pair(localCollections, remoteCollections)) {
+    for (final pair in _pair(await _localCollections(), remoteCollections)) {
       if (pair.remote == null) continue;
+      if (pair.merge == DriveMerge.conflict) {
+        report.collectionConflicts
+            .add(CollectionConflict(local: pair.local!, remote: pair.remote!));
+      }
       if (!shouldApply(pair, confirmedCollections)) continue;
       final remote = pair.remote!;
       await db.into(db.collections).insertOnConflictUpdate(
@@ -416,63 +445,72 @@ class DriveStore {
       return downloaded[ref.fileId] = bytes;
     }
 
+    // A tombstone doesn't need its photos back.
+    Future<ItemPayload> localForm(ItemPayload remote) =>
+        toLocalForm(remote.deleted ? _withoutMedia(remote) : remote, download);
+
     for (final collection in remoteCollections) {
       final sheet = inv.collectionSheets[collection.id];
       if (sheet == null) continue;
       final remoteItems =
-          decodeItems(await drive.readTab(sheet.id, kItemsTab), collectionId: collection.id)
-              .where((item) => item.ownerId == ownerId)
-              .toList();
-      final localItems = {
-        for (final row in await (db.select(db.items)
-                  ..where((t) => t.collectionId.equals(collection.id) & t.ownerId.equals(ownerId)))
-                .get())
-          row.id: (payload: ItemPayload.fromRow(row), driveVersionId: row.driveVersionId),
-      };
-      for (final pair in _pair(localItems, remoteItems)) {
+          decodeItems(await drive.readTab(sheet.id, kItemsTab), collectionId: collection.id);
+      for (final pair in _pair(await _localItems(collection.id), remoteItems)) {
         if (pair.remote == null) continue;
+        if (pair.merge == DriveMerge.conflict) {
+          report.itemConflicts
+              .add(ItemConflict(local: pair.local!, remote: await localForm(pair.remote!)));
+        }
         if (!shouldApply(pair, confirmedItems)) continue;
         final remote = pair.remote!;
-        // A tombstone doesn't need its photos back.
-        final local = remote.deleted
-            ? await toLocalForm(_withoutMedia(remote), download)
-            : await toLocalForm(remote, download);
         await db.into(db.items).insertOnConflictUpdate(
-              local.toCompanion().copyWith(driveVersionId: Value(remote.versionId)),
+              (await localForm(remote))
+                  .toCompanion()
+                  .copyWith(driveVersionId: Value(remote.versionId)),
             );
       }
     }
 
-    await _confirm(confirmedUniverses, confirmedCollections, confirmedItems);
-    return (report: report, ownerId: ownerId, ownerName: ownerName);
+    await db.transaction(
+      () => _confirm(confirmedUniverses, confirmedCollections, confirmedItems),
+    );
+    return report;
   }
 
   // --------------------------------------------------------------- Helpers
 
   /// Records that these versions are now known to Drive — only where the
-  /// local version hasn't moved on in the meantime.
+  /// local version hasn't moved on in the meantime, and only rows that
+  /// actually change: an update touching rows wakes up the automatic save
+  /// (see DriveService), which must stay quiet once everything is saved.
   Future<void> _confirm(
     Map<String, String> universes,
     Map<String, String> collections,
     Map<String, String> items,
-  ) {
-    return db.transaction(() async {
-      for (final MapEntry(key: id, value: version) in universes.entries) {
-        await (db.update(db.universes)
-              ..where((t) => t.id.equals(id) & t.versionId.equals(version)))
-            .write(UniversesCompanion(driveVersionId: Value(version)));
-      }
-      for (final MapEntry(key: id, value: version) in collections.entries) {
-        await (db.update(db.collections)
-              ..where((t) => t.id.equals(id) & t.versionId.equals(version)))
-            .write(CollectionsCompanion(driveVersionId: Value(version)));
-      }
-      for (final MapEntry(key: id, value: version) in items.entries) {
-        await (db.update(db.items)..where((t) => t.id.equals(id) & t.versionId.equals(version)))
-            .write(ItemsCompanion(driveVersionId: Value(version)));
-      }
-    });
+  ) async {
+    for (final MapEntry(key: id, value: version) in universes.entries) {
+      await (db.update(db.universes)..where((t) => _unconfirmed(t.id, t.versionId, t.driveVersionId, id, version)))
+          .write(UniversesCompanion(driveVersionId: Value(version)));
+    }
+    for (final MapEntry(key: id, value: version) in collections.entries) {
+      await (db.update(db.collections)..where((t) => _unconfirmed(t.id, t.versionId, t.driveVersionId, id, version)))
+          .write(CollectionsCompanion(driveVersionId: Value(version)));
+    }
+    for (final MapEntry(key: id, value: version) in items.entries) {
+      await (db.update(db.items)..where((t) => _unconfirmed(t.id, t.versionId, t.driveVersionId, id, version)))
+          .write(ItemsCompanion(driveVersionId: Value(version)));
+    }
   }
+
+  static Expression<bool> _unconfirmed(
+    GeneratedColumn<String> idColumn,
+    GeneratedColumn<String> versionColumn,
+    GeneratedColumn<String> driveVersionColumn,
+    String id,
+    String version,
+  ) =>
+      idColumn.equals(id) &
+      versionColumn.equals(version) &
+      (driveVersionColumn.isNull() | driveVersionColumn.equals(version).not());
 
   static CollectionSchema _schemaOf(CollectionPayload collection) {
     try {

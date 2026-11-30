@@ -1,21 +1,11 @@
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:drift/drift.dart';
-import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 import 'package:uuid/uuid.dart';
 
 import 'connection/connection.dart';
 
 part 'database.g.dart';
-
-/// The single sqlite file backing [AppDatabase] — shared with the backup/
-/// restore screen so it copies the exact same path the live connection uses.
-Future<File> resolveDatabaseFile() async {
-  final dbFolder = await getApplicationDocumentsDirectory();
-  return File(p.join(dbFolder.path, 'collection_sync.sqlite'));
-}
 
 /// Other people's profiles this device has synced with at least once — one
 /// row per remote *profile* (not per device: a device can host several, see
@@ -40,6 +30,14 @@ class Profiles extends Table {
   TextColumn get id => text()();
   TextColumn get name => text()();
   DateTimeColumn get createdAt => dateTime()();
+
+  /// Soft deletion, so the deletion reaches Google Drive too.
+  BoolColumn get deleted => boolean().withDefault(const Constant(false))();
+
+  /// Whether Drive already has this profile as it is now — see
+  /// lib/drive/drive_store.dart. Profiles aren't versioned like the other
+  /// entities: they are only ever created or deleted.
+  BoolColumn get savedToDrive => boolean().withDefault(const Constant(false))();
 
   @override
   Set<Column> get primaryKey => {id};
@@ -181,18 +179,11 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase.forTesting(super.executor);
 
   @override
-  int get schemaVersion => 5;
-
+  /// The database only lives in memory: Google Drive holds the data, and
+  /// every launch loads it from there (see lib/drive/drive_store.dart). No
+  /// migration is ever needed.
   @override
-  MigrationStrategy get migration => MigrationStrategy(
-        onUpgrade: (m, from, to) async {
-          if (from < 5) {
-            await m.addColumn(universes, universes.driveVersionId);
-            await m.addColumn(collections, collections.driveVersionId);
-            await m.addColumn(items, items.driveVersionId);
-          }
-        },
-      );
+  int get schemaVersion => 1;
 
   Stream<List<KnownUser>> watchKnownUsers() {
     return (select(knownUsers)
@@ -202,12 +193,14 @@ class AppDatabase extends _$AppDatabase {
 
   Stream<List<Profile>> watchProfiles() {
     return (select(profiles)
+          ..where((t) => t.deleted.equals(false))
           ..orderBy([(t) => OrderingTerm(expression: t.createdAt)]))
         .watch();
   }
 
   Future<Profile?> profileById(String id) =>
-      (select(profiles)..where((t) => t.id.equals(id))).getSingleOrNull();
+      (select(profiles)..where((t) => t.id.equals(id) & t.deleted.equals(false)))
+          .getSingleOrNull();
 
   Stream<List<Universe>> watchUniversesOf(String ownerId) {
     return (select(universes)
@@ -388,7 +381,19 @@ class AppDatabase extends _$AppDatabase {
       await (delete(items)..where((t) => t.ownerId.equals(profileId))).go();
       await (delete(collections)..where((t) => t.ownerId.equals(profileId))).go();
       await (delete(universes)..where((t) => t.ownerId.equals(profileId))).go();
-      await (delete(profiles)..where((t) => t.id.equals(profileId))).go();
+      await (update(profiles)..where((t) => t.id.equals(profileId))).write(
+        const ProfilesCompanion(deleted: Value(true), savedToDrive: Value(false)),
+      );
+    });
+  }
+
+  /// Empties every table — used when signing out of Google, so the next
+  /// account starts from its own Drive only.
+  Future<void> wipe() {
+    return transaction(() async {
+      for (final table in allTables) {
+        await delete(table).go();
+      }
     });
   }
 
