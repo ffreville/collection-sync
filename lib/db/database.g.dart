@@ -600,6 +600,17 @@ class $UniversesTable extends Universes
     ),
     defaultValue: const Constant(false),
   );
+  static const VerificationMeta _driveVersionIdMeta = const VerificationMeta(
+    'driveVersionId',
+  );
+  @override
+  late final GeneratedColumn<String> driveVersionId = GeneratedColumn<String>(
+    'drive_version_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
   static const VerificationMeta _idMeta = const VerificationMeta('id');
   @override
   late final GeneratedColumn<String> id = GeneratedColumn<String>(
@@ -637,6 +648,7 @@ class $UniversesTable extends Universes
     updatedByDevice,
     updatedAt,
     deleted,
+    driveVersionId,
     id,
     ownerId,
     name,
@@ -704,6 +716,15 @@ class $UniversesTable extends Universes
         deleted.isAcceptableOrUnknown(data['deleted']!, _deletedMeta),
       );
     }
+    if (data.containsKey('drive_version_id')) {
+      context.handle(
+        _driveVersionIdMeta,
+        driveVersionId.isAcceptableOrUnknown(
+          data['drive_version_id']!,
+          _driveVersionIdMeta,
+        ),
+      );
+    }
     if (data.containsKey('id')) {
       context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
     } else if (isInserting) {
@@ -758,6 +779,10 @@ class $UniversesTable extends Universes
         DriftSqlType.bool,
         data['${effectivePrefix}deleted'],
       )!,
+      driveVersionId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}drive_version_id'],
+      ),
       id: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}id'],
@@ -786,6 +811,13 @@ class Universe extends DataClass implements Insertable<Universe> {
   final String updatedByDevice;
   final DateTime updatedAt;
   final bool deleted;
+
+  /// The last version of this entity this device read from or wrote to
+  /// Google Drive — the common reference point when comparing the local
+  /// copy with Drive's (see lib/drive/drive_merge.dart). Null until the
+  /// entity has been through Drive once. Local bookkeeping only: it is
+  /// never written to Drive or sent to another device.
+  final String? driveVersionId;
   final String id;
   final String ownerId;
   final String name;
@@ -796,6 +828,7 @@ class Universe extends DataClass implements Insertable<Universe> {
     required this.updatedByDevice,
     required this.updatedAt,
     required this.deleted,
+    this.driveVersionId,
     required this.id,
     required this.ownerId,
     required this.name,
@@ -813,6 +846,9 @@ class Universe extends DataClass implements Insertable<Universe> {
     map['updated_by_device'] = Variable<String>(updatedByDevice);
     map['updated_at'] = Variable<DateTime>(updatedAt);
     map['deleted'] = Variable<bool>(deleted);
+    if (!nullToAbsent || driveVersionId != null) {
+      map['drive_version_id'] = Variable<String>(driveVersionId);
+    }
     map['id'] = Variable<String>(id);
     map['owner_id'] = Variable<String>(ownerId);
     map['name'] = Variable<String>(name);
@@ -831,6 +867,9 @@ class Universe extends DataClass implements Insertable<Universe> {
       updatedByDevice: Value(updatedByDevice),
       updatedAt: Value(updatedAt),
       deleted: Value(deleted),
+      driveVersionId: driveVersionId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(driveVersionId),
       id: Value(id),
       ownerId: Value(ownerId),
       name: Value(name),
@@ -849,6 +888,7 @@ class Universe extends DataClass implements Insertable<Universe> {
       updatedByDevice: serializer.fromJson<String>(json['updatedByDevice']),
       updatedAt: serializer.fromJson<DateTime>(json['updatedAt']),
       deleted: serializer.fromJson<bool>(json['deleted']),
+      driveVersionId: serializer.fromJson<String?>(json['driveVersionId']),
       id: serializer.fromJson<String>(json['id']),
       ownerId: serializer.fromJson<String>(json['ownerId']),
       name: serializer.fromJson<String>(json['name']),
@@ -864,6 +904,7 @@ class Universe extends DataClass implements Insertable<Universe> {
       'updatedByDevice': serializer.toJson<String>(updatedByDevice),
       'updatedAt': serializer.toJson<DateTime>(updatedAt),
       'deleted': serializer.toJson<bool>(deleted),
+      'driveVersionId': serializer.toJson<String?>(driveVersionId),
       'id': serializer.toJson<String>(id),
       'ownerId': serializer.toJson<String>(ownerId),
       'name': serializer.toJson<String>(name),
@@ -877,6 +918,7 @@ class Universe extends DataClass implements Insertable<Universe> {
     String? updatedByDevice,
     DateTime? updatedAt,
     bool? deleted,
+    Value<String?> driveVersionId = const Value.absent(),
     String? id,
     String? ownerId,
     String? name,
@@ -891,6 +933,9 @@ class Universe extends DataClass implements Insertable<Universe> {
     updatedByDevice: updatedByDevice ?? this.updatedByDevice,
     updatedAt: updatedAt ?? this.updatedAt,
     deleted: deleted ?? this.deleted,
+    driveVersionId: driveVersionId.present
+        ? driveVersionId.value
+        : this.driveVersionId,
     id: id ?? this.id,
     ownerId: ownerId ?? this.ownerId,
     name: name ?? this.name,
@@ -909,6 +954,9 @@ class Universe extends DataClass implements Insertable<Universe> {
           : this.updatedByDevice,
       updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
       deleted: data.deleted.present ? data.deleted.value : this.deleted,
+      driveVersionId: data.driveVersionId.present
+          ? data.driveVersionId.value
+          : this.driveVersionId,
       id: data.id.present ? data.id.value : this.id,
       ownerId: data.ownerId.present ? data.ownerId.value : this.ownerId,
       name: data.name.present ? data.name.value : this.name,
@@ -924,6 +972,7 @@ class Universe extends DataClass implements Insertable<Universe> {
           ..write('updatedByDevice: $updatedByDevice, ')
           ..write('updatedAt: $updatedAt, ')
           ..write('deleted: $deleted, ')
+          ..write('driveVersionId: $driveVersionId, ')
           ..write('id: $id, ')
           ..write('ownerId: $ownerId, ')
           ..write('name: $name')
@@ -939,6 +988,7 @@ class Universe extends DataClass implements Insertable<Universe> {
     updatedByDevice,
     updatedAt,
     deleted,
+    driveVersionId,
     id,
     ownerId,
     name,
@@ -953,6 +1003,7 @@ class Universe extends DataClass implements Insertable<Universe> {
           other.updatedByDevice == this.updatedByDevice &&
           other.updatedAt == this.updatedAt &&
           other.deleted == this.deleted &&
+          other.driveVersionId == this.driveVersionId &&
           other.id == this.id &&
           other.ownerId == this.ownerId &&
           other.name == this.name);
@@ -965,6 +1016,7 @@ class UniversesCompanion extends UpdateCompanion<Universe> {
   final Value<String> updatedByDevice;
   final Value<DateTime> updatedAt;
   final Value<bool> deleted;
+  final Value<String?> driveVersionId;
   final Value<String> id;
   final Value<String> ownerId;
   final Value<String> name;
@@ -976,6 +1028,7 @@ class UniversesCompanion extends UpdateCompanion<Universe> {
     this.updatedByDevice = const Value.absent(),
     this.updatedAt = const Value.absent(),
     this.deleted = const Value.absent(),
+    this.driveVersionId = const Value.absent(),
     this.id = const Value.absent(),
     this.ownerId = const Value.absent(),
     this.name = const Value.absent(),
@@ -988,6 +1041,7 @@ class UniversesCompanion extends UpdateCompanion<Universe> {
     required String updatedByDevice,
     required DateTime updatedAt,
     this.deleted = const Value.absent(),
+    this.driveVersionId = const Value.absent(),
     required String id,
     required String ownerId,
     required String name,
@@ -1005,6 +1059,7 @@ class UniversesCompanion extends UpdateCompanion<Universe> {
     Expression<String>? updatedByDevice,
     Expression<DateTime>? updatedAt,
     Expression<bool>? deleted,
+    Expression<String>? driveVersionId,
     Expression<String>? id,
     Expression<String>? ownerId,
     Expression<String>? name,
@@ -1017,6 +1072,7 @@ class UniversesCompanion extends UpdateCompanion<Universe> {
       if (updatedByDevice != null) 'updated_by_device': updatedByDevice,
       if (updatedAt != null) 'updated_at': updatedAt,
       if (deleted != null) 'deleted': deleted,
+      if (driveVersionId != null) 'drive_version_id': driveVersionId,
       if (id != null) 'id': id,
       if (ownerId != null) 'owner_id': ownerId,
       if (name != null) 'name': name,
@@ -1031,6 +1087,7 @@ class UniversesCompanion extends UpdateCompanion<Universe> {
     Value<String>? updatedByDevice,
     Value<DateTime>? updatedAt,
     Value<bool>? deleted,
+    Value<String?>? driveVersionId,
     Value<String>? id,
     Value<String>? ownerId,
     Value<String>? name,
@@ -1043,6 +1100,7 @@ class UniversesCompanion extends UpdateCompanion<Universe> {
       updatedByDevice: updatedByDevice ?? this.updatedByDevice,
       updatedAt: updatedAt ?? this.updatedAt,
       deleted: deleted ?? this.deleted,
+      driveVersionId: driveVersionId ?? this.driveVersionId,
       id: id ?? this.id,
       ownerId: ownerId ?? this.ownerId,
       name: name ?? this.name,
@@ -1071,6 +1129,9 @@ class UniversesCompanion extends UpdateCompanion<Universe> {
     if (deleted.present) {
       map['deleted'] = Variable<bool>(deleted.value);
     }
+    if (driveVersionId.present) {
+      map['drive_version_id'] = Variable<String>(driveVersionId.value);
+    }
     if (id.present) {
       map['id'] = Variable<String>(id.value);
     }
@@ -1095,6 +1156,7 @@ class UniversesCompanion extends UpdateCompanion<Universe> {
           ..write('updatedByDevice: $updatedByDevice, ')
           ..write('updatedAt: $updatedAt, ')
           ..write('deleted: $deleted, ')
+          ..write('driveVersionId: $driveVersionId, ')
           ..write('id: $id, ')
           ..write('ownerId: $ownerId, ')
           ..write('name: $name, ')
@@ -1180,6 +1242,17 @@ class $CollectionsTable extends Collections
     ),
     defaultValue: const Constant(false),
   );
+  static const VerificationMeta _driveVersionIdMeta = const VerificationMeta(
+    'driveVersionId',
+  );
+  @override
+  late final GeneratedColumn<String> driveVersionId = GeneratedColumn<String>(
+    'drive_version_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
   static const VerificationMeta _idMeta = const VerificationMeta('id');
   @override
   late final GeneratedColumn<String> id = GeneratedColumn<String>(
@@ -1239,6 +1312,7 @@ class $CollectionsTable extends Collections
     updatedByDevice,
     updatedAt,
     deleted,
+    driveVersionId,
     id,
     universeId,
     ownerId,
@@ -1306,6 +1380,15 @@ class $CollectionsTable extends Collections
       context.handle(
         _deletedMeta,
         deleted.isAcceptableOrUnknown(data['deleted']!, _deletedMeta),
+      );
+    }
+    if (data.containsKey('drive_version_id')) {
+      context.handle(
+        _driveVersionIdMeta,
+        driveVersionId.isAcceptableOrUnknown(
+          data['drive_version_id']!,
+          _driveVersionIdMeta,
+        ),
       );
     }
     if (data.containsKey('id')) {
@@ -1378,6 +1461,10 @@ class $CollectionsTable extends Collections
         DriftSqlType.bool,
         data['${effectivePrefix}deleted'],
       )!,
+      driveVersionId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}drive_version_id'],
+      ),
       id: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}id'],
@@ -1414,6 +1501,13 @@ class Collection extends DataClass implements Insertable<Collection> {
   final String updatedByDevice;
   final DateTime updatedAt;
   final bool deleted;
+
+  /// The last version of this entity this device read from or wrote to
+  /// Google Drive — the common reference point when comparing the local
+  /// copy with Drive's (see lib/drive/drive_merge.dart). Null until the
+  /// entity has been through Drive once. Local bookkeeping only: it is
+  /// never written to Drive or sent to another device.
+  final String? driveVersionId;
   final String id;
   final String universeId;
   final String ownerId;
@@ -1426,6 +1520,7 @@ class Collection extends DataClass implements Insertable<Collection> {
     required this.updatedByDevice,
     required this.updatedAt,
     required this.deleted,
+    this.driveVersionId,
     required this.id,
     required this.universeId,
     required this.ownerId,
@@ -1445,6 +1540,9 @@ class Collection extends DataClass implements Insertable<Collection> {
     map['updated_by_device'] = Variable<String>(updatedByDevice);
     map['updated_at'] = Variable<DateTime>(updatedAt);
     map['deleted'] = Variable<bool>(deleted);
+    if (!nullToAbsent || driveVersionId != null) {
+      map['drive_version_id'] = Variable<String>(driveVersionId);
+    }
     map['id'] = Variable<String>(id);
     map['universe_id'] = Variable<String>(universeId);
     map['owner_id'] = Variable<String>(ownerId);
@@ -1465,6 +1563,9 @@ class Collection extends DataClass implements Insertable<Collection> {
       updatedByDevice: Value(updatedByDevice),
       updatedAt: Value(updatedAt),
       deleted: Value(deleted),
+      driveVersionId: driveVersionId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(driveVersionId),
       id: Value(id),
       universeId: Value(universeId),
       ownerId: Value(ownerId),
@@ -1485,6 +1586,7 @@ class Collection extends DataClass implements Insertable<Collection> {
       updatedByDevice: serializer.fromJson<String>(json['updatedByDevice']),
       updatedAt: serializer.fromJson<DateTime>(json['updatedAt']),
       deleted: serializer.fromJson<bool>(json['deleted']),
+      driveVersionId: serializer.fromJson<String?>(json['driveVersionId']),
       id: serializer.fromJson<String>(json['id']),
       universeId: serializer.fromJson<String>(json['universeId']),
       ownerId: serializer.fromJson<String>(json['ownerId']),
@@ -1502,6 +1604,7 @@ class Collection extends DataClass implements Insertable<Collection> {
       'updatedByDevice': serializer.toJson<String>(updatedByDevice),
       'updatedAt': serializer.toJson<DateTime>(updatedAt),
       'deleted': serializer.toJson<bool>(deleted),
+      'driveVersionId': serializer.toJson<String?>(driveVersionId),
       'id': serializer.toJson<String>(id),
       'universeId': serializer.toJson<String>(universeId),
       'ownerId': serializer.toJson<String>(ownerId),
@@ -1517,6 +1620,7 @@ class Collection extends DataClass implements Insertable<Collection> {
     String? updatedByDevice,
     DateTime? updatedAt,
     bool? deleted,
+    Value<String?> driveVersionId = const Value.absent(),
     String? id,
     String? universeId,
     String? ownerId,
@@ -1533,6 +1637,9 @@ class Collection extends DataClass implements Insertable<Collection> {
     updatedByDevice: updatedByDevice ?? this.updatedByDevice,
     updatedAt: updatedAt ?? this.updatedAt,
     deleted: deleted ?? this.deleted,
+    driveVersionId: driveVersionId.present
+        ? driveVersionId.value
+        : this.driveVersionId,
     id: id ?? this.id,
     universeId: universeId ?? this.universeId,
     ownerId: ownerId ?? this.ownerId,
@@ -1553,6 +1660,9 @@ class Collection extends DataClass implements Insertable<Collection> {
           : this.updatedByDevice,
       updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
       deleted: data.deleted.present ? data.deleted.value : this.deleted,
+      driveVersionId: data.driveVersionId.present
+          ? data.driveVersionId.value
+          : this.driveVersionId,
       id: data.id.present ? data.id.value : this.id,
       universeId: data.universeId.present
           ? data.universeId.value
@@ -1574,6 +1684,7 @@ class Collection extends DataClass implements Insertable<Collection> {
           ..write('updatedByDevice: $updatedByDevice, ')
           ..write('updatedAt: $updatedAt, ')
           ..write('deleted: $deleted, ')
+          ..write('driveVersionId: $driveVersionId, ')
           ..write('id: $id, ')
           ..write('universeId: $universeId, ')
           ..write('ownerId: $ownerId, ')
@@ -1591,6 +1702,7 @@ class Collection extends DataClass implements Insertable<Collection> {
     updatedByDevice,
     updatedAt,
     deleted,
+    driveVersionId,
     id,
     universeId,
     ownerId,
@@ -1607,6 +1719,7 @@ class Collection extends DataClass implements Insertable<Collection> {
           other.updatedByDevice == this.updatedByDevice &&
           other.updatedAt == this.updatedAt &&
           other.deleted == this.deleted &&
+          other.driveVersionId == this.driveVersionId &&
           other.id == this.id &&
           other.universeId == this.universeId &&
           other.ownerId == this.ownerId &&
@@ -1621,6 +1734,7 @@ class CollectionsCompanion extends UpdateCompanion<Collection> {
   final Value<String> updatedByDevice;
   final Value<DateTime> updatedAt;
   final Value<bool> deleted;
+  final Value<String?> driveVersionId;
   final Value<String> id;
   final Value<String> universeId;
   final Value<String> ownerId;
@@ -1634,6 +1748,7 @@ class CollectionsCompanion extends UpdateCompanion<Collection> {
     this.updatedByDevice = const Value.absent(),
     this.updatedAt = const Value.absent(),
     this.deleted = const Value.absent(),
+    this.driveVersionId = const Value.absent(),
     this.id = const Value.absent(),
     this.universeId = const Value.absent(),
     this.ownerId = const Value.absent(),
@@ -1648,6 +1763,7 @@ class CollectionsCompanion extends UpdateCompanion<Collection> {
     required String updatedByDevice,
     required DateTime updatedAt,
     this.deleted = const Value.absent(),
+    this.driveVersionId = const Value.absent(),
     required String id,
     required String universeId,
     required String ownerId,
@@ -1669,6 +1785,7 @@ class CollectionsCompanion extends UpdateCompanion<Collection> {
     Expression<String>? updatedByDevice,
     Expression<DateTime>? updatedAt,
     Expression<bool>? deleted,
+    Expression<String>? driveVersionId,
     Expression<String>? id,
     Expression<String>? universeId,
     Expression<String>? ownerId,
@@ -1683,6 +1800,7 @@ class CollectionsCompanion extends UpdateCompanion<Collection> {
       if (updatedByDevice != null) 'updated_by_device': updatedByDevice,
       if (updatedAt != null) 'updated_at': updatedAt,
       if (deleted != null) 'deleted': deleted,
+      if (driveVersionId != null) 'drive_version_id': driveVersionId,
       if (id != null) 'id': id,
       if (universeId != null) 'universe_id': universeId,
       if (ownerId != null) 'owner_id': ownerId,
@@ -1699,6 +1817,7 @@ class CollectionsCompanion extends UpdateCompanion<Collection> {
     Value<String>? updatedByDevice,
     Value<DateTime>? updatedAt,
     Value<bool>? deleted,
+    Value<String?>? driveVersionId,
     Value<String>? id,
     Value<String>? universeId,
     Value<String>? ownerId,
@@ -1713,6 +1832,7 @@ class CollectionsCompanion extends UpdateCompanion<Collection> {
       updatedByDevice: updatedByDevice ?? this.updatedByDevice,
       updatedAt: updatedAt ?? this.updatedAt,
       deleted: deleted ?? this.deleted,
+      driveVersionId: driveVersionId ?? this.driveVersionId,
       id: id ?? this.id,
       universeId: universeId ?? this.universeId,
       ownerId: ownerId ?? this.ownerId,
@@ -1742,6 +1862,9 @@ class CollectionsCompanion extends UpdateCompanion<Collection> {
     }
     if (deleted.present) {
       map['deleted'] = Variable<bool>(deleted.value);
+    }
+    if (driveVersionId.present) {
+      map['drive_version_id'] = Variable<String>(driveVersionId.value);
     }
     if (id.present) {
       map['id'] = Variable<String>(id.value);
@@ -1773,6 +1896,7 @@ class CollectionsCompanion extends UpdateCompanion<Collection> {
           ..write('updatedByDevice: $updatedByDevice, ')
           ..write('updatedAt: $updatedAt, ')
           ..write('deleted: $deleted, ')
+          ..write('driveVersionId: $driveVersionId, ')
           ..write('id: $id, ')
           ..write('universeId: $universeId, ')
           ..write('ownerId: $ownerId, ')
@@ -1858,6 +1982,17 @@ class $ItemsTable extends Items with TableInfo<$ItemsTable, Item> {
       'CHECK ("deleted" IN (0, 1))',
     ),
     defaultValue: const Constant(false),
+  );
+  static const VerificationMeta _driveVersionIdMeta = const VerificationMeta(
+    'driveVersionId',
+  );
+  @override
+  late final GeneratedColumn<String> driveVersionId = GeneratedColumn<String>(
+    'drive_version_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
   );
   static const VerificationMeta _idMeta = const VerificationMeta('id');
   @override
@@ -1999,6 +2134,7 @@ class $ItemsTable extends Items with TableInfo<$ItemsTable, Item> {
     updatedByDevice,
     updatedAt,
     deleted,
+    driveVersionId,
     id,
     collectionId,
     ownerId,
@@ -2073,6 +2209,15 @@ class $ItemsTable extends Items with TableInfo<$ItemsTable, Item> {
       context.handle(
         _deletedMeta,
         deleted.isAcceptableOrUnknown(data['deleted']!, _deletedMeta),
+      );
+    }
+    if (data.containsKey('drive_version_id')) {
+      context.handle(
+        _driveVersionIdMeta,
+        driveVersionId.isAcceptableOrUnknown(
+          data['drive_version_id']!,
+          _driveVersionIdMeta,
+        ),
       );
     }
     if (data.containsKey('id')) {
@@ -2194,6 +2339,10 @@ class $ItemsTable extends Items with TableInfo<$ItemsTable, Item> {
         DriftSqlType.bool,
         data['${effectivePrefix}deleted'],
       )!,
+      driveVersionId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}drive_version_id'],
+      ),
       id: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}id'],
@@ -2258,6 +2407,13 @@ class Item extends DataClass implements Insertable<Item> {
   final String updatedByDevice;
   final DateTime updatedAt;
   final bool deleted;
+
+  /// The last version of this entity this device read from or wrote to
+  /// Google Drive — the common reference point when comparing the local
+  /// copy with Drive's (see lib/drive/drive_merge.dart). Null until the
+  /// entity has been through Drive once. Local bookkeeping only: it is
+  /// never written to Drive or sent to another device.
+  final String? driveVersionId;
   final String id;
   final String collectionId;
   final String ownerId;
@@ -2285,6 +2441,7 @@ class Item extends DataClass implements Insertable<Item> {
     required this.updatedByDevice,
     required this.updatedAt,
     required this.deleted,
+    this.driveVersionId,
     required this.id,
     required this.collectionId,
     required this.ownerId,
@@ -2311,6 +2468,9 @@ class Item extends DataClass implements Insertable<Item> {
     map['updated_by_device'] = Variable<String>(updatedByDevice);
     map['updated_at'] = Variable<DateTime>(updatedAt);
     map['deleted'] = Variable<bool>(deleted);
+    if (!nullToAbsent || driveVersionId != null) {
+      map['drive_version_id'] = Variable<String>(driveVersionId);
+    }
     map['id'] = Variable<String>(id);
     map['collection_id'] = Variable<String>(collectionId);
     map['owner_id'] = Variable<String>(ownerId);
@@ -2340,6 +2500,9 @@ class Item extends DataClass implements Insertable<Item> {
       updatedByDevice: Value(updatedByDevice),
       updatedAt: Value(updatedAt),
       deleted: Value(deleted),
+      driveVersionId: driveVersionId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(driveVersionId),
       id: Value(id),
       collectionId: Value(collectionId),
       ownerId: Value(ownerId),
@@ -2369,6 +2532,7 @@ class Item extends DataClass implements Insertable<Item> {
       updatedByDevice: serializer.fromJson<String>(json['updatedByDevice']),
       updatedAt: serializer.fromJson<DateTime>(json['updatedAt']),
       deleted: serializer.fromJson<bool>(json['deleted']),
+      driveVersionId: serializer.fromJson<String?>(json['driveVersionId']),
       id: serializer.fromJson<String>(json['id']),
       collectionId: serializer.fromJson<String>(json['collectionId']),
       ownerId: serializer.fromJson<String>(json['ownerId']),
@@ -2393,6 +2557,7 @@ class Item extends DataClass implements Insertable<Item> {
       'updatedByDevice': serializer.toJson<String>(updatedByDevice),
       'updatedAt': serializer.toJson<DateTime>(updatedAt),
       'deleted': serializer.toJson<bool>(deleted),
+      'driveVersionId': serializer.toJson<String?>(driveVersionId),
       'id': serializer.toJson<String>(id),
       'collectionId': serializer.toJson<String>(collectionId),
       'ownerId': serializer.toJson<String>(ownerId),
@@ -2415,6 +2580,7 @@ class Item extends DataClass implements Insertable<Item> {
     String? updatedByDevice,
     DateTime? updatedAt,
     bool? deleted,
+    Value<String?> driveVersionId = const Value.absent(),
     String? id,
     String? collectionId,
     String? ownerId,
@@ -2438,6 +2604,9 @@ class Item extends DataClass implements Insertable<Item> {
     updatedByDevice: updatedByDevice ?? this.updatedByDevice,
     updatedAt: updatedAt ?? this.updatedAt,
     deleted: deleted ?? this.deleted,
+    driveVersionId: driveVersionId.present
+        ? driveVersionId.value
+        : this.driveVersionId,
     id: id ?? this.id,
     collectionId: collectionId ?? this.collectionId,
     ownerId: ownerId ?? this.ownerId,
@@ -2467,6 +2636,9 @@ class Item extends DataClass implements Insertable<Item> {
           : this.updatedByDevice,
       updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
       deleted: data.deleted.present ? data.deleted.value : this.deleted,
+      driveVersionId: data.driveVersionId.present
+          ? data.driveVersionId.value
+          : this.driveVersionId,
       id: data.id.present ? data.id.value : this.id,
       collectionId: data.collectionId.present
           ? data.collectionId.value
@@ -2499,6 +2671,7 @@ class Item extends DataClass implements Insertable<Item> {
           ..write('updatedByDevice: $updatedByDevice, ')
           ..write('updatedAt: $updatedAt, ')
           ..write('deleted: $deleted, ')
+          ..write('driveVersionId: $driveVersionId, ')
           ..write('id: $id, ')
           ..write('collectionId: $collectionId, ')
           ..write('ownerId: $ownerId, ')
@@ -2523,6 +2696,7 @@ class Item extends DataClass implements Insertable<Item> {
     updatedByDevice,
     updatedAt,
     deleted,
+    driveVersionId,
     id,
     collectionId,
     ownerId,
@@ -2546,6 +2720,7 @@ class Item extends DataClass implements Insertable<Item> {
           other.updatedByDevice == this.updatedByDevice &&
           other.updatedAt == this.updatedAt &&
           other.deleted == this.deleted &&
+          other.driveVersionId == this.driveVersionId &&
           other.id == this.id &&
           other.collectionId == this.collectionId &&
           other.ownerId == this.ownerId &&
@@ -2567,6 +2742,7 @@ class ItemsCompanion extends UpdateCompanion<Item> {
   final Value<String> updatedByDevice;
   final Value<DateTime> updatedAt;
   final Value<bool> deleted;
+  final Value<String?> driveVersionId;
   final Value<String> id;
   final Value<String> collectionId;
   final Value<String> ownerId;
@@ -2587,6 +2763,7 @@ class ItemsCompanion extends UpdateCompanion<Item> {
     this.updatedByDevice = const Value.absent(),
     this.updatedAt = const Value.absent(),
     this.deleted = const Value.absent(),
+    this.driveVersionId = const Value.absent(),
     this.id = const Value.absent(),
     this.collectionId = const Value.absent(),
     this.ownerId = const Value.absent(),
@@ -2608,6 +2785,7 @@ class ItemsCompanion extends UpdateCompanion<Item> {
     required String updatedByDevice,
     required DateTime updatedAt,
     this.deleted = const Value.absent(),
+    this.driveVersionId = const Value.absent(),
     required String id,
     required String collectionId,
     required String ownerId,
@@ -2635,6 +2813,7 @@ class ItemsCompanion extends UpdateCompanion<Item> {
     Expression<String>? updatedByDevice,
     Expression<DateTime>? updatedAt,
     Expression<bool>? deleted,
+    Expression<String>? driveVersionId,
     Expression<String>? id,
     Expression<String>? collectionId,
     Expression<String>? ownerId,
@@ -2656,6 +2835,7 @@ class ItemsCompanion extends UpdateCompanion<Item> {
       if (updatedByDevice != null) 'updated_by_device': updatedByDevice,
       if (updatedAt != null) 'updated_at': updatedAt,
       if (deleted != null) 'deleted': deleted,
+      if (driveVersionId != null) 'drive_version_id': driveVersionId,
       if (id != null) 'id': id,
       if (collectionId != null) 'collection_id': collectionId,
       if (ownerId != null) 'owner_id': ownerId,
@@ -2679,6 +2859,7 @@ class ItemsCompanion extends UpdateCompanion<Item> {
     Value<String>? updatedByDevice,
     Value<DateTime>? updatedAt,
     Value<bool>? deleted,
+    Value<String?>? driveVersionId,
     Value<String>? id,
     Value<String>? collectionId,
     Value<String>? ownerId,
@@ -2700,6 +2881,7 @@ class ItemsCompanion extends UpdateCompanion<Item> {
       updatedByDevice: updatedByDevice ?? this.updatedByDevice,
       updatedAt: updatedAt ?? this.updatedAt,
       deleted: deleted ?? this.deleted,
+      driveVersionId: driveVersionId ?? this.driveVersionId,
       id: id ?? this.id,
       collectionId: collectionId ?? this.collectionId,
       ownerId: ownerId ?? this.ownerId,
@@ -2736,6 +2918,9 @@ class ItemsCompanion extends UpdateCompanion<Item> {
     }
     if (deleted.present) {
       map['deleted'] = Variable<bool>(deleted.value);
+    }
+    if (driveVersionId.present) {
+      map['drive_version_id'] = Variable<String>(driveVersionId.value);
     }
     if (id.present) {
       map['id'] = Variable<String>(id.value);
@@ -2788,6 +2973,7 @@ class ItemsCompanion extends UpdateCompanion<Item> {
           ..write('updatedByDevice: $updatedByDevice, ')
           ..write('updatedAt: $updatedAt, ')
           ..write('deleted: $deleted, ')
+          ..write('driveVersionId: $driveVersionId, ')
           ..write('id: $id, ')
           ..write('collectionId: $collectionId, ')
           ..write('ownerId: $ownerId, ')
@@ -3643,6 +3829,7 @@ typedef $$UniversesTableCreateCompanionBuilder = UniversesCompanion Function({
   required String updatedByDevice,
   required DateTime updatedAt,
   Value<bool> deleted,
+  Value<String?> driveVersionId,
   required String id,
   required String ownerId,
   required String name,
@@ -3655,6 +3842,7 @@ typedef $$UniversesTableUpdateCompanionBuilder = UniversesCompanion Function({
   Value<String> updatedByDevice,
   Value<DateTime> updatedAt,
   Value<bool> deleted,
+  Value<String?> driveVersionId,
   Value<String> id,
   Value<String> ownerId,
   Value<String> name,
@@ -3697,6 +3885,11 @@ class $$UniversesTableFilterComposer
 
   ColumnFilters<bool> get deleted => $composableBuilder(
     column: $table.deleted,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get driveVersionId => $composableBuilder(
+    column: $table.driveVersionId,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -3755,6 +3948,11 @@ class $$UniversesTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get driveVersionId => $composableBuilder(
+    column: $table.driveVersionId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<String> get id => $composableBuilder(
     column: $table.id,
     builder: (column) => ColumnOrderings(column),
@@ -3804,6 +4002,11 @@ class $$UniversesTableAnnotationComposer
   GeneratedColumn<bool> get deleted =>
       $composableBuilder(column: $table.deleted, builder: (column) => column);
 
+  GeneratedColumn<String> get driveVersionId => $composableBuilder(
+    column: $table.driveVersionId,
+    builder: (column) => column,
+  );
+
   GeneratedColumn<String> get id =>
       $composableBuilder(column: $table.id, builder: (column) => column);
 
@@ -3848,6 +4051,7 @@ class $$UniversesTableTableManager
                 Value<String> updatedByDevice = const Value.absent(),
                 Value<DateTime> updatedAt = const Value.absent(),
                 Value<bool> deleted = const Value.absent(),
+                Value<String?> driveVersionId = const Value.absent(),
                 Value<String> id = const Value.absent(),
                 Value<String> ownerId = const Value.absent(),
                 Value<String> name = const Value.absent(),
@@ -3859,6 +4063,7 @@ class $$UniversesTableTableManager
                 updatedByDevice: updatedByDevice,
                 updatedAt: updatedAt,
                 deleted: deleted,
+                driveVersionId: driveVersionId,
                 id: id,
                 ownerId: ownerId,
                 name: name,
@@ -3872,6 +4077,7 @@ class $$UniversesTableTableManager
                 required String updatedByDevice,
                 required DateTime updatedAt,
                 Value<bool> deleted = const Value.absent(),
+                Value<String?> driveVersionId = const Value.absent(),
                 required String id,
                 required String ownerId,
                 required String name,
@@ -3883,6 +4089,7 @@ class $$UniversesTableTableManager
                 updatedByDevice: updatedByDevice,
                 updatedAt: updatedAt,
                 deleted: deleted,
+                driveVersionId: driveVersionId,
                 id: id,
                 ownerId: ownerId,
                 name: name,
@@ -3927,6 +4134,7 @@ typedef $$CollectionsTableCreateCompanionBuilder =
       required String updatedByDevice,
       required DateTime updatedAt,
       Value<bool> deleted,
+      Value<String?> driveVersionId,
       required String id,
       required String universeId,
       required String ownerId,
@@ -3942,6 +4150,7 @@ typedef $$CollectionsTableUpdateCompanionBuilder =
       Value<String> updatedByDevice,
       Value<DateTime> updatedAt,
       Value<bool> deleted,
+      Value<String?> driveVersionId,
       Value<String> id,
       Value<String> universeId,
       Value<String> ownerId,
@@ -3986,6 +4195,11 @@ class $$CollectionsTableFilterComposer
 
   ColumnFilters<bool> get deleted => $composableBuilder(
     column: $table.deleted,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get driveVersionId => $composableBuilder(
+    column: $table.driveVersionId,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -4054,6 +4268,11 @@ class $$CollectionsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get driveVersionId => $composableBuilder(
+    column: $table.driveVersionId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<String> get id => $composableBuilder(
     column: $table.id,
     builder: (column) => ColumnOrderings(column),
@@ -4113,6 +4332,11 @@ class $$CollectionsTableAnnotationComposer
   GeneratedColumn<bool> get deleted =>
       $composableBuilder(column: $table.deleted, builder: (column) => column);
 
+  GeneratedColumn<String> get driveVersionId => $composableBuilder(
+    column: $table.driveVersionId,
+    builder: (column) => column,
+  );
+
   GeneratedColumn<String> get id =>
       $composableBuilder(column: $table.id, builder: (column) => column);
 
@@ -4170,6 +4394,7 @@ class $$CollectionsTableTableManager
                 Value<String> updatedByDevice = const Value.absent(),
                 Value<DateTime> updatedAt = const Value.absent(),
                 Value<bool> deleted = const Value.absent(),
+                Value<String?> driveVersionId = const Value.absent(),
                 Value<String> id = const Value.absent(),
                 Value<String> universeId = const Value.absent(),
                 Value<String> ownerId = const Value.absent(),
@@ -4183,6 +4408,7 @@ class $$CollectionsTableTableManager
                 updatedByDevice: updatedByDevice,
                 updatedAt: updatedAt,
                 deleted: deleted,
+                driveVersionId: driveVersionId,
                 id: id,
                 universeId: universeId,
                 ownerId: ownerId,
@@ -4198,6 +4424,7 @@ class $$CollectionsTableTableManager
                 required String updatedByDevice,
                 required DateTime updatedAt,
                 Value<bool> deleted = const Value.absent(),
+                Value<String?> driveVersionId = const Value.absent(),
                 required String id,
                 required String universeId,
                 required String ownerId,
@@ -4211,6 +4438,7 @@ class $$CollectionsTableTableManager
                 updatedByDevice: updatedByDevice,
                 updatedAt: updatedAt,
                 deleted: deleted,
+                driveVersionId: driveVersionId,
                 id: id,
                 universeId: universeId,
                 ownerId: ownerId,
@@ -4259,6 +4487,7 @@ typedef $$ItemsTableCreateCompanionBuilder = ItemsCompanion Function({
   required String updatedByDevice,
   required DateTime updatedAt,
   Value<bool> deleted,
+  Value<String?> driveVersionId,
   required String id,
   required String collectionId,
   required String ownerId,
@@ -4280,6 +4509,7 @@ typedef $$ItemsTableUpdateCompanionBuilder = ItemsCompanion Function({
   Value<String> updatedByDevice,
   Value<DateTime> updatedAt,
   Value<bool> deleted,
+  Value<String?> driveVersionId,
   Value<String> id,
   Value<String> collectionId,
   Value<String> ownerId,
@@ -4330,6 +4560,11 @@ class $$ItemsTableFilterComposer extends Composer<_$AppDatabase, $ItemsTable> {
 
   ColumnFilters<bool> get deleted => $composableBuilder(
     column: $table.deleted,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get driveVersionId => $composableBuilder(
+    column: $table.driveVersionId,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -4433,6 +4668,11 @@ class $$ItemsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get driveVersionId => $composableBuilder(
+    column: $table.driveVersionId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<String> get id => $composableBuilder(
     column: $table.id,
     builder: (column) => ColumnOrderings(column),
@@ -4527,6 +4767,11 @@ class $$ItemsTableAnnotationComposer
   GeneratedColumn<bool> get deleted =>
       $composableBuilder(column: $table.deleted, builder: (column) => column);
 
+  GeneratedColumn<String> get driveVersionId => $composableBuilder(
+    column: $table.driveVersionId,
+    builder: (column) => column,
+  );
+
   GeneratedColumn<String> get id =>
       $composableBuilder(column: $table.id, builder: (column) => column);
 
@@ -4606,6 +4851,7 @@ class $$ItemsTableTableManager
                 Value<String> updatedByDevice = const Value.absent(),
                 Value<DateTime> updatedAt = const Value.absent(),
                 Value<bool> deleted = const Value.absent(),
+                Value<String?> driveVersionId = const Value.absent(),
                 Value<String> id = const Value.absent(),
                 Value<String> collectionId = const Value.absent(),
                 Value<String> ownerId = const Value.absent(),
@@ -4626,6 +4872,7 @@ class $$ItemsTableTableManager
                 updatedByDevice: updatedByDevice,
                 updatedAt: updatedAt,
                 deleted: deleted,
+                driveVersionId: driveVersionId,
                 id: id,
                 collectionId: collectionId,
                 ownerId: ownerId,
@@ -4648,6 +4895,7 @@ class $$ItemsTableTableManager
                 required String updatedByDevice,
                 required DateTime updatedAt,
                 Value<bool> deleted = const Value.absent(),
+                Value<String?> driveVersionId = const Value.absent(),
                 required String id,
                 required String collectionId,
                 required String ownerId,
@@ -4668,6 +4916,7 @@ class $$ItemsTableTableManager
                 updatedByDevice: updatedByDevice,
                 updatedAt: updatedAt,
                 deleted: deleted,
+                driveVersionId: driveVersionId,
                 id: id,
                 collectionId: collectionId,
                 ownerId: ownerId,

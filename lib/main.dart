@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import 'db/database.dart';
+import 'drive/drive_service.dart';
 import 'sync/device_identity.dart';
 import 'sync/sync_service.dart';
 import 'theme.dart';
@@ -38,6 +39,7 @@ class CollectionSyncApp extends StatelessWidget {
           providers: [
             Provider<AppDatabase>.value(value: services.db),
             ChangeNotifierProvider<SyncService>.value(value: services.sync),
+            ChangeNotifierProvider<DriveService>.value(value: services.drive),
           ],
           child: MaterialApp(
             title: 'CollectionSync',
@@ -57,8 +59,9 @@ class CollectionSyncApp extends StatelessWidget {
 class _AppServices {
   final AppDatabase db;
   final SyncService sync;
+  final DriveService drive;
 
-  _AppServices(this.db, this.sync);
+  _AppServices(this.db, this.sync, this.drive);
 
   static Future<_AppServices> init() async {
     final db = AppDatabase();
@@ -71,6 +74,7 @@ class _AppServices {
     }
     final sync = SyncService(db: db, identity: identity);
     await sync.start();
-    return _AppServices(db, sync);
+    final drive = DriveService(db: db, identity: identity);
+    return _AppServices(db, sync, drive);
   }
 }

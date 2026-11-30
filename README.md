@@ -9,6 +9,18 @@ Objets) est détaillé dans [docs/spec-universes-collections.md](docs/spec-unive
 Des maquettes visuelles existent aussi dans [design/collectionsync/](design/collectionsync/), et
 l'icône/écran de lancement dans [design/collectionsync-icon/](design/collectionsync-icon/).
 
+## Stockage Google Drive (en cours)
+
+Les données peuvent être enregistrées dans le Google Drive de l'utilisateur,
+dans un dossier « CollectionSync », avec un Google Sheet par collection.
+Pour l'instant, l'enregistrement et le chargement se lancent à la main
+depuis l'écran « Google Drive » (icône nuage). La synchro entre appareils
+(Wi-Fi et QR code) est désactivée pendant sa refonte autour de Drive
+(`kLegacySyncEnabled` dans `lib/sync/sync_service.dart`).
+
+Conception, format des Sheets et configuration du client OAuth Google :
+[docs/design-google-drive-storage.md](docs/design-google-drive-storage.md).
+
 ## Comment ça marche
 
 - **Stockage local** : chaque appareil garde ses données dans une base
@@ -72,7 +84,16 @@ lib/
     webrtc_pairing.dart         Appairage par QR code + transport WebRTC
     webrtc_signal.dart          Encodage des QR codes, découpage des messages en trames
     sync_service.dart           Sessions de synchro + fusion
+  drive/
+    google_auth.dart            Connexion Google, jeton d'accès (scope drive.file)
+    drive_api.dart              Appels REST Drive v3 / Sheets v4 (DriveBackend)
+    sheet_codec.dart            Entités ↔ lignes de Google Sheets
+    blobs.dart                  Photos et fichiers joints ↔ fichiers Drive
+    drive_merge.dart            Comparaison version locale / version Drive
+    drive_store.dart            Enregistrer sur Drive, charger depuis Drive
+    drive_service.dart          État de l'écran Google Drive
   ui/
+    drive_screen.dart           Connexion Google, enregistrer, charger
     onboarding_screen.dart      Choix du nom au premier lancement
     users_screen.dart           Vous + utilisateurs déjà synchronisés
     universes_screen.dart       Univers d'un utilisateur

@@ -15,6 +15,13 @@ import 'pending_change.dart';
 import 'sync_protocol.dart';
 import 'universe_payload.dart';
 
+/// Device-to-device sync (Wi-Fi and QR code) is switched off while its
+/// replacement through Google Drive is being designed — see
+/// docs/design-google-drive-storage.md. When false, the LAN discovery is
+/// never started and the sync entry points in the UI are greyed out; the
+/// code itself stays in place until the new design is agreed.
+const bool kLegacySyncEnabled = false;
+
 /// Bumped if the wire format ever changes in a backwards-incompatible way.
 const int kSchemaVersion = 3;
 
@@ -55,6 +62,7 @@ class SyncService extends ChangeNotifier {
   SyncService({required this.db, required this.identity}) : lan = LanDiscovery(identity);
 
   Future<void> start() async {
+    if (!kLegacySyncEnabled) return;
     await lan.start(
       localProfiles: () async => (await db.select(db.profiles).get())
           .map((p) => DiscoveredProfile(id: p.id, name: p.name))
@@ -64,7 +72,10 @@ class SyncService extends ChangeNotifier {
     );
   }
 
-  Future<void> refreshBroadcast() => lan.refreshBroadcast();
+  Future<void> refreshBroadcast() async {
+    if (!kLegacySyncEnabled) return;
+    await lan.refreshBroadcast();
+  }
 
   /// Switches which local profile owns whatever you create from now on, and
   /// re-announces so peers see the change — see DeviceIdentity's doc comment.
@@ -74,7 +85,10 @@ class SyncService extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> stop() => lan.stop();
+  Future<void> stop() async {
+    if (!kLegacySyncEnabled) return;
+    await lan.stop();
+  }
 
   /// A device that didn't ask for this sync just gets it — everything the
   /// peer sends applies automatically. Reviewing proposed changes (see

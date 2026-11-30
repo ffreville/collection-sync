@@ -6,6 +6,7 @@ import '../sync/repositories.dart';
 import '../sync/sync_service.dart';
 import 'backup_screen.dart';
 import 'conflict_resolution_screen.dart';
+import 'drive_screen.dart';
 import 'global_search_screen.dart';
 import 'peers_screen.dart';
 import 'review_changes_screen.dart';
@@ -61,11 +62,22 @@ class UsersScreen extends StatelessWidget {
               ),
             ),
           IconButton(
-            tooltip: 'Synchroniser',
-            icon: const Icon(Icons.sync),
+            tooltip: 'Google Drive',
+            icon: const Icon(Icons.cloud_outlined),
             onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute(builder: (_) => const PeersScreen()),
+              MaterialPageRoute(builder: (_) => const DriveScreen()),
             ),
+          ),
+          IconButton(
+            tooltip: kLegacySyncEnabled
+                ? 'Synchroniser'
+                : 'Synchronisation désactivée pendant sa refonte',
+            icon: const Icon(Icons.sync),
+            onPressed: kLegacySyncEnabled
+                ? () => Navigator.of(context).push(
+                      MaterialPageRoute(builder: (_) => const PeersScreen()),
+                    )
+                : null,
           ),
           PopupMenuButton<String>(
             tooltip: 'Plus',
@@ -112,7 +124,9 @@ class UsersScreen extends StatelessWidget {
                         child: Text(user.name.isEmpty ? '?' : user.name[0].toUpperCase()),
                       ),
                       title: Text(user.name),
-                      subtitle: Text(sync.isOnline(user.id) ? 'En ligne' : 'Hors ligne'),
+                      subtitle: kLegacySyncEnabled
+                          ? Text(sync.isOnline(user.id) ? 'En ligne' : 'Hors ligne')
+                          : null,
                       trailing: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
@@ -138,13 +152,27 @@ class UsersScreen extends StatelessWidget {
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 16),
                     child: OutlinedButton.icon(
-                      onPressed: () => Navigator.of(context).push(
-                        MaterialPageRoute(builder: (_) => const PeersScreen()),
-                      ),
+                      onPressed: kLegacySyncEnabled
+                          ? () => Navigator.of(context).push(
+                                MaterialPageRoute(builder: (_) => const PeersScreen()),
+                              )
+                          : null,
                       icon: const Icon(Icons.sync),
                       label: const Text('Synchroniser un nouvel appareil'),
                     ),
                   ),
+                  if (!kLegacySyncEnabled)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                      child: Text(
+                        'La synchronisation entre appareils est désactivée '
+                        'pendant sa refonte autour de Google Drive.',
+                        textAlign: TextAlign.center,
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                              color: Theme.of(context).colorScheme.outline,
+                            ),
+                      ),
+                    ),
                   const SizedBox(height: 24),
                 ],
               );

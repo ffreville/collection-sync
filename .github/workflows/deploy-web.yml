@@ -30,7 +30,13 @@ jobs:
       - run: flutter pub get
       - run: flutter test
       # Pages serves the site under /<repo name>/, hence the base href.
-      - run: flutter build web --release --base-href "/${{ github.event.repository.name }}/"
+      # GOOGLE_CLIENT_ID (repository secret): OAuth client ID for the Google
+      # Drive storage — see docs/design-google-drive-storage.md. Without it
+      # the site still builds, and the Drive screen says sign-in isn't set up.
+      - run: >-
+          flutter build web --release
+          --base-href "/${{ github.event.repository.name }}/"
+          --dart-define=GOOGLE_CLIENT_ID=${{ secrets.GOOGLE_CLIENT_ID }}
       - uses: actions/upload-pages-artifact@v3
         with:
           path: build/web

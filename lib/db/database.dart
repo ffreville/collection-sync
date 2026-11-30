@@ -76,6 +76,13 @@ mixin VersionedColumns on Table {
   TextColumn get updatedByDevice => text()();
   DateTimeColumn get updatedAt => dateTime()();
   BoolColumn get deleted => boolean().withDefault(const Constant(false))();
+
+  /// The last version of this entity this device read from or wrote to
+  /// Google Drive — the common reference point when comparing the local
+  /// copy with Drive's (see lib/drive/drive_merge.dart). Null until the
+  /// entity has been through Drive once. Local bookkeeping only: it is
+  /// never written to Drive or sent to another device.
+  TextColumn get driveVersionId => text().nullable()();
 }
 
 /// A themed grouping of collections (e.g. "Marvel", "Disney"), owned by one
@@ -174,7 +181,18 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase.forTesting(super.executor);
 
   @override
-  int get schemaVersion => 4;
+  int get schemaVersion => 5;
+
+  @override
+  MigrationStrategy get migration => MigrationStrategy(
+        onUpgrade: (m, from, to) async {
+          if (from < 5) {
+            await m.addColumn(universes, universes.driveVersionId);
+            await m.addColumn(collections, collections.driveVersionId);
+            await m.addColumn(items, items.driveVersionId);
+          }
+        },
+      );
 
   Stream<List<KnownUser>> watchKnownUsers() {
     return (select(knownUsers)
