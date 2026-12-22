@@ -27,7 +27,7 @@ class UniversesScreen extends StatelessWidget {
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(isMine ? 'Vos univers' : 'Univers de $ownerName'),
+        title: Text('Univers de $ownerName'),
       ),
       body: StreamBuilder<List<Universe>>(
         stream: db.watchUniversesOf(ownerId),
@@ -105,7 +105,7 @@ class UniversesScreen extends StatelessWidget {
       ),
     );
     if (name != null && name.isNotEmpty) {
-      await repo.create(name: name);
+      await repo.create(ownerId: ownerId, name: name);
     }
   }
 

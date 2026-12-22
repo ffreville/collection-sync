@@ -296,15 +296,18 @@ class AppDatabase extends _$AppDatabase {
         ]);
   }
 
-  /// The wanted-but-not-owned items for one of your own profiles, across
-  /// every universe/collection — feeds the wishlist screen (share as text,
-  /// "je l'ai reçu" to flip an entry over to owned).
-  Stream<List<ItemSearchResult>> watchWishlistOf(String ownerId) {
+  /// The wanted-but-not-owned items of your own profiles, or of just
+  /// [ownerId], across every universe/collection — feeds the wishlist screen
+  /// (share as text, "je l'ai reçu" to flip an entry over to owned).
+  Stream<List<ItemSearchResult>> watchWishlist({String? ownerId}) {
+    final own = selectOnly(profiles)
+      ..addColumns([profiles.id])
+      ..where(profiles.deleted.equals(false));
     final query = select(items).join([
       innerJoin(collections, collections.id.equalsExp(items.collectionId)),
       innerJoin(universes, universes.id.equalsExp(collections.universeId)),
     ])
-      ..where(items.ownerId.equals(ownerId) &
+      ..where((ownerId == null ? items.ownerId.isInQuery(own) : items.ownerId.equals(ownerId)) &
           items.owned.equals(false) &
           items.deleted.equals(false) &
           collections.deleted.equals(false) &

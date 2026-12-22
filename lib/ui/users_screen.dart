@@ -89,7 +89,8 @@ class UsersScreen extends StatelessWidget {
                 children: [
                   const _SectionLabel('Vos profils'),
                   for (final profile in profiles)
-                    _ProfileTile(profile: profile, sync: sync),
+                    // The last one stays: the app needs a profile.
+                    _ProfileTile(profile: profile, canDelete: profiles.length > 1),
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 16),
                     child: OutlinedButton.icon(
@@ -206,56 +207,44 @@ class _FriendsButton extends StatelessWidget {
 
 class _ProfileTile extends StatelessWidget {
   final Profile profile;
-  final SyncService sync;
-  const _ProfileTile({required this.profile, required this.sync});
+  final bool canDelete;
+  const _ProfileTile({required this.profile, required this.canDelete});
 
   @override
   Widget build(BuildContext context) {
-    final isActive = profile.id == sync.identity.id;
+    final scheme = Theme.of(context).colorScheme;
     return ListTile(
       leading: CircleAvatar(
-        backgroundColor:
-            isActive ? Theme.of(context).colorScheme.primary : null,
+        backgroundColor: scheme.primary,
         child: Text(
           profile.name.isEmpty ? '?' : profile.name[0].toUpperCase(),
-          style: isActive
-              ? TextStyle(color: Theme.of(context).colorScheme.onPrimary)
-              : null,
+          style: TextStyle(color: scheme.onPrimary),
         ),
       ),
       title: Text(profile.name),
-      subtitle: Text(isActive ? 'Actif sur cet appareil' : 'Accès complet'),
-      trailing: isActive
-          ? const Chip(label: Text('Actif'))
-          : Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextButton(
-                  onPressed: () => sync.switchActiveProfile(profile),
-                  child: const Text('Activer'),
-                ),
-                IconButton(
-                  tooltip: 'Supprimer ce profil',
-                  icon: const Icon(Icons.delete_outline),
-                  onPressed: () => _deleteProfile(context),
-                ),
-              ],
-            ),
+      trailing: canDelete
+          ? IconButton(
+              tooltip: 'Supprimer ce profil',
+              icon: const Icon(Icons.delete_outline),
+              onPressed: () => _deleteProfile(context),
+            )
+          : null,
       onTap: () => Navigator.of(context).push(
         MaterialPageRoute(
           builder: (_) => UniversesScreen(
             ownerId: profile.id,
             ownerName: profile.name,
-            isMine: isActive,
+            isMine: true,
           ),
         ),
       ),
     );
   }
 
-  /// Only empty, inactive profiles — see [AppDatabase.deleteEmptyProfile].
+  /// Only empty profiles — see [AppDatabase.deleteEmptyProfile].
   Future<void> _deleteProfile(BuildContext context) async {
     final db = context.read<AppDatabase>();
+    final sync = context.read<SyncService>();
     if (await db.profileHasContent(profile.id)) {
       if (!context.mounted) return;
       await showDialog<void>(
@@ -281,7 +270,7 @@ class _ProfileTile extends StatelessWidget {
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Supprimer ce profil ?'),
-        content: Text('Le profil ${profile.name}, vide, sera retiré de cet appareil.'),
+        content: Text('Le profil ${profile.name}, vide, sera supprimé.'),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(false),
@@ -296,8 +285,8 @@ class _ProfileTile extends StatelessWidget {
     );
     if (confirmed != true) return;
     await db.deleteEmptyProfile(profile.id);
-    // Stop advertising it to other devices.
-    await sync.refreshBroadcast();
+    // It may have been the one used internally as author.
+    await sync.restoreActiveProfile();
   }
 }
 

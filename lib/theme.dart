@@ -111,7 +111,15 @@ class AppTheme {
       ),
       chipTheme: ChipThemeData(
         backgroundColor: accentSoft,
-        labelStyle: TextStyle(color: accent, fontWeight: FontWeight.w700, fontSize: 12.5),
+        labelStyle: TextStyle(
+          // Selected chips are filled with the accent color.
+          color: WidgetStateColor.resolveWith(
+            (states) => states.contains(WidgetState.selected) ? accentContrast : accent,
+          ),
+          fontWeight: FontWeight.w700,
+          fontSize: 12.5,
+        ),
+        checkmarkColor: accentContrast,
         side: BorderSide.none,
         shape: const StadiumBorder(),
         selectedColor: accent,

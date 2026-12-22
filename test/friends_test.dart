@@ -253,7 +253,7 @@ void main() {
   test('friends\' content is never saved to the user\'s own Drive', () async {
     await befriend();
     expect(await bob.device.store.hasLocalChanges(), isFalse);
-    await bob.device.universes.create(name: 'À Bob');
+    await bob.device.createUniverse('À Bob');
     await bob.device.save();
     await bob.device.load();
     final names = world.drives['bob']!.files.values.map((f) => f.name);

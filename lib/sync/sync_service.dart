@@ -78,15 +78,15 @@ class SyncService extends ChangeNotifier {
     await lan.refreshBroadcast();
   }
 
-  /// Switches which local profile owns whatever you create from now on, and
-  /// re-announces so peers see the change — see DeviceIdentity's doc comment.
+  /// Sets the profile used internally as author, and re-announces so peers
+  /// see the change — see DeviceIdentity's doc comment.
   Future<void> switchActiveProfile(Profile profile) async {
     await identity.setActiveProfile(profile);
     await refreshBroadcast();
     notifyListeners();
   }
 
-  /// After the data is loaded from Google Drive: reactivates the profile
+  /// After the data is loaded from Google Drive (or a profile deleted): picks the profile
   /// this device used last, or the first one available. With no profile at
   /// all, the onboarding screen creates one.
   Future<void> restoreActiveProfile() async {

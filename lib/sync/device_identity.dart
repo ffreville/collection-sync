@@ -8,10 +8,11 @@ import '../db/database.dart';
 ///  - [deviceId] is stable for the life of this install — used purely to
 ///    recognize "that's my own mDNS broadcast, ignore it" during discovery.
 ///    It is never used as content ownership.
-///  - [id] / [name] track whichever local [Profile] is currently *active* —
-///    this is what new content gets tagged with (`ownerId`). A device can
-///    host several profiles (see docs/spec-universes-collections.md); this
-///    class only ever tracks the one you're currently acting as.
+///  - [id] / [name] track one of the local [Profile]s, recorded as the
+///    author of changes (`updatedByDevice`) and used by the legacy device
+///    sync. The user never sees or picks it: all of their profiles are
+///    equally editable, and new content belongs to the profile it's created
+///    under.
 class DeviceIdentity {
   final String deviceId;
   String id;

@@ -5,7 +5,6 @@ import 'package:provider/provider.dart';
 
 import '../db/database.dart';
 import '../models/field_schema.dart';
-import '../sync/sync_service.dart';
 import '../utils/format.dart';
 import 'item_edit_screen.dart';
 import 'read_only_item_screen.dart';
@@ -32,7 +31,6 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
   @override
   Widget build(BuildContext context) {
     final db = context.watch<AppDatabase>();
-    final sync = context.watch<SyncService>();
 
     return Scaffold(
       appBar: AppBar(
@@ -78,6 +76,9 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
                     return StreamBuilder<List<KnownUser>>(
                       stream: db.watchKnownUsers(),
                       builder: (context, knownSnapshot) {
+                        final myProfiles = {
+                          for (final p in profilesSnapshot.data ?? const <Profile>[]) p.id,
+                        };
                         final ownerNames = <String, String>{
                           for (final p in profilesSnapshot.data ?? const <Profile>[]) p.id: p.name,
                           for (final u in knownSnapshot.data ?? const <KnownUser>[]) u.id: u.name,
@@ -87,14 +88,14 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
                           separatorBuilder: (_, _) => const Divider(height: 1),
                           itemBuilder: (context, index) {
                             final result = results[index];
-                            final isMine = result.item.ownerId == sync.identity.id;
+                            final isMine = myProfiles.contains(result.item.ownerId);
                             final ownerName = ownerNames[result.item.ownerId] ?? '?';
                             return ListTile(
                               leading: _ResultThumb(item: result.item),
                               title: Text(result.item.name),
                               subtitle: Text(
                                 '${result.universeName} / ${result.collection.name} · '
-                                '${isMine ? 'vous' : ownerName}'
+                                '${isMine && myProfiles.length == 1 ? 'vous' : ownerName}'
                                 '${result.item.estimatedValue != null ? ' · ${formatCurrency(result.item.estimatedValue!)}' : ''}',
                               ),
                               trailing: result.item.owned

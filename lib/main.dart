@@ -65,7 +65,7 @@ class _AppServices {
   _AppServices(this.db, this.sync, this.drive, this.friends);
 
   /// The database starts empty, in memory: [DriveService] fills it from
-  /// Google Drive once signed in, and resolves the active profile then.
+  /// Google Drive once signed in.
   static Future<_AppServices> init() async {
     final db = AppDatabase();
     final identity = await DeviceIdentity.load();

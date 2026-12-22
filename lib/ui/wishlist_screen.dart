@@ -9,11 +9,19 @@ import '../sync/repositories.dart';
 import '../sync/sync_service.dart';
 import '../utils/format.dart';
 
-/// Everything the active profile wants but doesn't have yet, across every
-/// universe/collection — with a one-tap "je l'ai reçu" and a share action
+/// Everything your profiles want but don't have yet, across every
+/// universe/collection, for all of them or just one — with a one-tap "je l'ai reçu" and a share action
 /// so the list can be sent to family for gift ideas.
-class WishlistScreen extends StatelessWidget {
+class WishlistScreen extends StatefulWidget {
   const WishlistScreen({super.key});
+
+  @override
+  State<WishlistScreen> createState() => _WishlistScreenState();
+}
+
+class _WishlistScreenState extends State<WishlistScreen> {
+  /// Null for all profiles.
+  Profile? _profile;
 
   @override
   Widget build(BuildContext context) {
@@ -21,25 +29,63 @@ class WishlistScreen extends StatelessWidget {
     final sync = context.watch<SyncService>();
     final repo = ItemRepository(db: db, identity: sync.identity);
 
+    return StreamBuilder<List<Profile>>(
+      stream: db.watchProfiles(),
+      builder: (context, snapshot) => _build(context, db, repo, snapshot.data ?? const []),
+    );
+  }
+
+  Widget _build(
+    BuildContext context,
+    AppDatabase db,
+    ItemRepository repo,
+    List<Profile> profiles,
+  ) {
+    final names = {for (final p in profiles) p.id: p.name};
+    final showOwner = profiles.length > 1 && _profile == null;
     return Scaffold(
       appBar: AppBar(
         title: const Text('Liste de souhaits'),
         actions: [
           StreamBuilder<List<ItemSearchResult>>(
-            stream: db.watchWishlistOf(sync.identity.id),
+            stream: db.watchWishlist(ownerId: _profile?.id),
             builder: (context, snapshot) {
               final results = snapshot.data ?? const [];
               return IconButton(
                 tooltip: 'Partager',
                 icon: const Icon(Icons.ios_share),
-                onPressed: results.isEmpty ? null : () => _share(context, results),
+                onPressed: results.isEmpty
+                    ? null
+                    : () => _share(results, showOwner ? names : const {}),
               );
             },
           ),
         ],
+        bottom: profiles.length < 2
+            ? null
+            : PreferredSize(
+                preferredSize: const Size.fromHeight(52),
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                  child: Row(
+                    children: [
+                      for (final profile in [null, ...profiles])
+                        Padding(
+                          padding: const EdgeInsets.only(right: 8),
+                          child: ChoiceChip(
+                            label: Text(profile?.name ?? 'Tous'),
+                            selected: _profile?.id == profile?.id,
+                            onSelected: (_) => setState(() => _profile = profile),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
       ),
       body: StreamBuilder<List<ItemSearchResult>>(
-        stream: db.watchWishlistOf(sync.identity.id),
+        stream: db.watchWishlist(ownerId: _profile?.id),
         builder: (context, snapshot) {
           final results = snapshot.data ?? const [];
           if (results.isEmpty) {
@@ -63,6 +109,7 @@ class WishlistScreen extends StatelessWidget {
                 leading: _Thumb(item: result.item),
                 title: Text(result.item.name),
                 subtitle: Text([
+                  if (showOwner) ?names[result.item.ownerId],
                   '${result.universeName} / ${result.collection.name}',
                   if (result.item.estimatedValue != null)
                     formatCurrency(result.item.estimatedValue!),
@@ -80,14 +127,20 @@ class WishlistScreen extends StatelessWidget {
     );
   }
 
-  Future<void> _share(BuildContext context, List<ItemSearchResult> results) async {
+  /// [ownerNames] is empty when the list is one person's.
+  Future<void> _share(List<ItemSearchResult> results, Map<String, String> ownerNames) async {
+    final title = _profile == null
+        ? 'Ma liste de souhaits'
+        : 'Liste de souhaits de ${_profile!.name}';
     final byGroup = <String, List<ItemSearchResult>>{};
     for (final result in results) {
-      final key = '${result.universeName} / ${result.collection.name}';
+      final owner = ownerNames[result.item.ownerId];
+      final key = '${owner == null ? '' : '$owner : '}'
+          '${result.universeName} / ${result.collection.name}';
       byGroup.putIfAbsent(key, () => []).add(result);
     }
 
-    final buffer = StringBuffer('Ma liste de souhaits\n');
+    final buffer = StringBuffer('$title\n');
     for (final entry in byGroup.entries) {
       buffer.writeln('\n${entry.key}');
       for (final result in entry.value) {
@@ -99,7 +152,7 @@ class WishlistScreen extends StatelessWidget {
     }
 
     await SharePlus.instance.share(
-      ShareParams(text: buffer.toString(), subject: 'Ma liste de souhaits'),
+      ShareParams(text: buffer.toString(), subject: title),
     );
   }
 }

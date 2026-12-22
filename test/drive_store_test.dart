@@ -157,6 +157,9 @@ class Device {
   CollectionRepository get collections => CollectionRepository(db: db, identity: identity);
   ItemRepository get items => ItemRepository(db: db, identity: identity);
 
+  Future<void> createUniverse(String name) =>
+      universes.create(ownerId: identity.id, name: name);
+
   Future<void> close() => db.close();
 }
 
@@ -174,7 +177,7 @@ const schema = CollectionSchema(
 );
 
 Future<void> seed(Device device) async {
-  await device.universes.create(name: 'Star Wars');
+  await device.createUniverse('Star Wars');
   final universe = (await device.db.select(device.db.universes).get()).single;
   await device.collections.create(universe: universe, name: 'Figurines', schema: schema);
   final collection = (await device.db.select(device.db.collections).get()).single;
@@ -418,6 +421,47 @@ void main() {
     });
   });
 
+  test('all of the user\'s profiles are editable, others\' content isn\'t', () async {
+    final device = await Device.create(FakeDrive(), profileName: 'Camille');
+    final db = device.db;
+    final second = await ProfileRepository(db: db).create(name: 'Léo');
+
+    // Created under Léo while Camille is the internal author.
+    await device.universes.create(ownerId: second.id, name: 'Lego');
+    final universe = (await db.select(db.universes).get()).single;
+    await device.collections.create(universe: universe, name: 'Sets', schema: schema);
+    final collection = (await db.select(db.collections).get()).single;
+    await device.items.create(
+      collection: collection,
+      name: 'Château',
+      category: '',
+      quantity: 1,
+      state: '',
+      notes: '',
+      owned: false,
+      photos: const [],
+      customValues: const {},
+    );
+    final item = (await db.select(db.items).get()).single;
+    expect({universe.ownerId, collection.ownerId, item.ownerId}, {second.id});
+
+    expect((await db.watchWishlist().first).single.item.name, 'Château');
+    expect(await db.watchWishlist(ownerId: device.identity.id).first, isEmpty);
+    await device.items.markOwned(item);
+    await device.universes.rename(universe, 'LEGO');
+    expect((await db.select(db.universes).get()).single.name, 'LEGO');
+
+    await expectLater(
+      device.universes.create(ownerId: 'a-friend', name: 'x'),
+      throwsA(isA<NotOwnerException>()),
+    );
+    await expectLater(
+      device.universes.rename(universe.copyWith(ownerId: 'a-friend'), 'x'),
+      throwsA(isA<NotOwnerException>()),
+    );
+    await device.close();
+  });
+
   group('DriveService', () {
     test('loads at sign-in, then saves each change on its own', () async {
       final drive = FakeDrive();
@@ -440,7 +484,7 @@ void main() {
       expect(device.identity.name, 'Camille');
 
       drive.writes = 0;
-      await device.universes.create(name: 'Lego');
+      await device.createUniverse('Lego');
       await Future<void>.delayed(const Duration(milliseconds: 100));
       expect(service.saveState, SaveState.saved);
       final index = drive.files.values.singleWhere((f) => f.appProperties['csRole'] == 'index');

@@ -200,8 +200,7 @@ Colonnes ajoutées pour suivre ce qui est déjà sur Drive :
 **Au lancement**, l'écran de connexion Google est le seul accessible. Une
 fois connecté, l'app charge tout depuis Drive, puis :
 
-- réactive le profil utilisé la dernière fois sur cet appareil, ou le
-  premier profil trouvé ;
+- affiche tous les profils du compte, tous modifiables ;
 - sans aucun profil (Drive vide), propose d'en créer un.
 
 **Enregistrement automatique** : chaque modification locale déclenche un

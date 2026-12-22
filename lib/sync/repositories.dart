@@ -17,8 +17,9 @@ class NotOwnerException implements Exception {
   String toString() => "Cannot modify content you don't own.";
 }
 
-void _assertOwned(String ownerId, DeviceIdentity identity) {
-  if (ownerId != identity.id) throw NotOwnerException();
+/// All of the user's own profiles can be written to; friends' can't.
+Future<void> _assertOwned(String ownerId, AppDatabase db) async {
+  if (await db.profileById(ownerId) == null) throw NotOwnerException();
 }
 
 /// Local profiles hosted on this device — see docs/spec-universes-collections.md.
@@ -42,10 +43,11 @@ class UniverseRepository {
   final DeviceIdentity identity;
   UniverseRepository({required this.db, required this.identity});
 
-  Future<void> create({required String name}) async {
+  Future<void> create({required String ownerId, required String name}) async {
+    await _assertOwned(ownerId, db);
     final payload = UniversePayload(
       id: const Uuid().v4(),
-      ownerId: identity.id,
+      ownerId: ownerId,
       name: name,
       versionId: const Uuid().v4(),
       updatedByDevice: identity.id,
@@ -56,7 +58,7 @@ class UniverseRepository {
   }
 
   Future<void> rename(Universe existing, String name) async {
-    _assertOwned(existing.ownerId, identity);
+    await _assertOwned(existing.ownerId, db);
     final payload = UniversePayload(
       id: existing.id,
       ownerId: existing.ownerId,
@@ -71,7 +73,7 @@ class UniverseRepository {
   }
 
   Future<void> delete(Universe existing) async {
-    _assertOwned(existing.ownerId, identity);
+    await _assertOwned(existing.ownerId, db);
     final payload = UniversePayload(
       id: existing.id,
       ownerId: existing.ownerId,
@@ -96,10 +98,11 @@ class CollectionRepository {
     required String name,
     required CollectionSchema schema,
   }) async {
+    await _assertOwned(universe.ownerId, db);
     final payload = CollectionPayload(
       id: const Uuid().v4(),
       universeId: universe.id,
-      ownerId: identity.id,
+      ownerId: universe.ownerId,
       name: name,
       schemaJson: schema.encode(),
       versionId: const Uuid().v4(),
@@ -115,7 +118,7 @@ class CollectionRepository {
     required String name,
     required CollectionSchema schema,
   }) async {
-    _assertOwned(existing.ownerId, identity);
+    await _assertOwned(existing.ownerId, db);
     final payload = CollectionPayload(
       id: existing.id,
       universeId: existing.universeId,
@@ -132,7 +135,7 @@ class CollectionRepository {
   }
 
   Future<void> delete(Collection existing) async {
-    _assertOwned(existing.ownerId, identity);
+    await _assertOwned(existing.ownerId, db);
     final payload = CollectionPayload(
       id: existing.id,
       universeId: existing.universeId,
@@ -166,10 +169,11 @@ class ItemRepository {
     required List<String> photos,
     required Map<String, dynamic> customValues,
   }) async {
+    await _assertOwned(collection.ownerId, db);
     final payload = ItemPayload(
       id: const Uuid().v4(),
       collectionId: collection.id,
-      ownerId: identity.id,
+      ownerId: collection.ownerId,
       name: name,
       category: category,
       quantity: quantity,
@@ -199,7 +203,7 @@ class ItemRepository {
     required List<String> photos,
     required Map<String, dynamic> customValues,
   }) async {
-    _assertOwned(existing.ownerId, identity);
+    await _assertOwned(existing.ownerId, db);
     final payload = ItemPayload(
       id: existing.id,
       collectionId: existing.collectionId,
@@ -225,7 +229,7 @@ class ItemRepository {
   /// "Je l'ai reçu" — flips a wanted item over to owned without touching
   /// anything else about it.
   Future<void> markOwned(Item existing) async {
-    _assertOwned(existing.ownerId, identity);
+    await _assertOwned(existing.ownerId, db);
     final payload = ItemPayload(
       id: existing.id,
       collectionId: existing.collectionId,
@@ -249,7 +253,7 @@ class ItemRepository {
   }
 
   Future<void> delete(Item existing) async {
-    _assertOwned(existing.ownerId, identity);
+    await _assertOwned(existing.ownerId, db);
     final payload = ItemPayload(
       id: existing.id,
       collectionId: existing.collectionId,

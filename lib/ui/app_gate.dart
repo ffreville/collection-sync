@@ -84,7 +84,8 @@ class _SignIn extends StatelessWidget {
               ),
               const SizedBox(height: 10),
               Text(
-                'L’app n’a accès qu’aux fichiers qu’elle crée dans votre Drive.',
+                'L’app ne modifie que les fichiers qu’elle crée. Elle demande aussi '
+                'à lire votre Drive, pour afficher les collections de vos amis.',
                 textAlign: TextAlign.center,
                 style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline),
               ),
