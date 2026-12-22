@@ -130,35 +130,48 @@ class DriveStore {
         .getSingleOrNull();
     if (profile != null) return true;
     final universe = await (db.select(db.universes)
-          ..where((t) => t.driveVersionId.isNull() | t.driveVersionId.equalsExp(t.versionId).not())
+          ..where((t) =>
+              _mine(t.ownerId) &
+              (t.driveVersionId.isNull() | t.driveVersionId.equalsExp(t.versionId).not()))
           ..limit(1))
         .getSingleOrNull();
     if (universe != null) return true;
     final collection = await (db.select(db.collections)
-          ..where((t) => t.driveVersionId.isNull() | t.driveVersionId.equalsExp(t.versionId).not())
+          ..where((t) =>
+              _mine(t.ownerId) &
+              (t.driveVersionId.isNull() | t.driveVersionId.equalsExp(t.versionId).not()))
           ..limit(1))
         .getSingleOrNull();
     if (collection != null) return true;
     final item = await (db.select(db.items)
-          ..where((t) => t.driveVersionId.isNull() | t.driveVersionId.equalsExp(t.versionId).not())
+          ..where((t) =>
+              _mine(t.ownerId) &
+              (t.driveVersionId.isNull() | t.driveVersionId.equalsExp(t.versionId).not()))
           ..limit(1))
         .getSingleOrNull();
     return item != null;
   }
 
+  /// Friends' content sits in the same tables, read-only (see
+  /// friends_store.dart). It must never be written to the user's own Drive.
+  Expression<bool> _mine(GeneratedColumn<String> ownerId) =>
+      ownerId.isNotInQuery(db.selectOnly(db.knownUsers)..addColumns([db.knownUsers.id]));
+
   Future<_Local<UniversePayload>> _localUniverses() async => {
-        for (final row in await db.select(db.universes).get())
+        for (final row in await (db.select(db.universes)..where((t) => _mine(t.ownerId))).get())
           row.id: (payload: UniversePayload.fromRow(row), driveVersionId: row.driveVersionId),
       };
 
   Future<_Local<CollectionPayload>> _localCollections() async => {
-        for (final row in await db.select(db.collections).get())
+        for (final row in await (db.select(db.collections)..where((t) => _mine(t.ownerId))).get())
           row.id: (payload: CollectionPayload.fromRow(row), driveVersionId: row.driveVersionId),
       };
 
   Future<_Local<ItemPayload>> _localItems(String collectionId) async => {
         for (final row
-            in await (db.select(db.items)..where((t) => t.collectionId.equals(collectionId))).get())
+            in await (db.select(db.items)
+                  ..where((t) => t.collectionId.equals(collectionId) & _mine(t.ownerId)))
+                .get())
           row.id: (payload: ItemPayload.fromRow(row), driveVersionId: row.driveVersionId),
       };
 
@@ -201,7 +214,8 @@ class DriveStore {
           confirmed[pair.id] = pair.local!.versionId;
           return pair.local!;
         case DriveMerge.takeRemote:
-          report.newerOnDrive++;
+          // A deletion of something never seen here isn't worth a load.
+          if (pair.local != null || !_isDeleted(pair.remote!)) report.newerOnDrive++;
           return pair.remote!;
         case DriveMerge.conflict:
           report.conflictCount++;

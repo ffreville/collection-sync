@@ -106,6 +106,21 @@ Future<ItemPayload> toLocalForm(ItemPayload item, BlobDownloader download) async
   );
 }
 
+/// Whether an item in Drive form has photos or files to download.
+bool hasMedia(ItemPayload item) =>
+    (jsonDecode(item.photosJson) as List).isNotEmpty ||
+    (jsonDecode(item.customValuesJson) as Map)
+        .values
+        .any((v) => v is Map && v.containsKey(kBlobKey));
+
+/// An item in Drive form without its photos and files: a valid local item,
+/// to show while (or until) they are downloaded.
+ItemPayload withoutMedia(ItemPayload item) {
+  final values = (jsonDecode(item.customValuesJson) as Map).cast<String, dynamic>()
+    ..removeWhere((_, v) => v is Map && v.containsKey(kBlobKey));
+  return _withMedia(item, photosJson: '[]', customValuesJson: jsonEncode(values));
+}
+
 ItemPayload _withMedia(
   ItemPayload item, {
   required String photosJson,

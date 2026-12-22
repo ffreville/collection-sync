@@ -1,7 +1,8 @@
 # Stockage des données sur Google Drive
 
 Statut : étape 1 implémentée (Drive obligatoire, enregistrement
-automatique). L'étape 2 attend une validation de ce document.
+automatique), ainsi que le [partage entre amis](#partage-entre-amis).
+L'étape 2 attend une validation de ce document.
 
 ## Contexte
 
@@ -33,8 +34,8 @@ tous ses appareils.
   locales des versions précédentes ne sont ni migrées ni importées.
 - **Modifier les Sheets à la main.** Les Sheets sont écrits et relus
   uniquement par l'app. Une modification manuelle peut être écrasée.
-- **Le partage d'un Univers avec un autre compte Google.** Le format le
-  permet (un dossier par Univers), mais ce sera traité plus tard.
+- **Le partage d'un seul Univers ou d'une seule Collection.** Entre amis, on
+  partage tout.
 - **Le temps réel.**
 
 ## Choix techniques
@@ -50,9 +51,15 @@ Drive.
 
 - Package `google_sign_in`, qui passe par Google Identity Services sur le
   web et par les SDK natifs sur iOS et Android.
-- Scope unique : `https://www.googleapis.com/auth/drive.file`. L'app ne voit
-  que les fichiers qu'elle a créés elle-même. Ce scope ne demande pas de
-  vérification de l'app par Google.
+- Deux scopes :
+  - `https://www.googleapis.com/auth/drive.file` pour créer, modifier et
+    partager les fichiers de l'app ;
+  - `https://www.googleapis.com/auth/drive.readonly` pour lire les
+    collections des amis. Il donne le droit de lire tout le Drive de
+    l'utilisateur : Google n'a pas de scope plus étroit pour lire le dossier
+    d'un autre. L'app ne cherche que les fichiers portant ses
+    `appProperties`. Ce scope est « restreint » : publier l'app au-delà du
+    mode « Test » (100 comptes) demanderait une vérification par Google.
 - Un client OAuth par plateforme, créé dans Google Cloud Console. Le client
   ID web est passé au build par `--dart-define=GOOGLE_CLIENT_ID=...`. Il
   n'est pas secret. Voir [Configuration](#configuration).
@@ -70,7 +77,7 @@ Appels REST directs avec le package `http` plutôt que le package
 
 | Besoin | Appel |
 |---|---|
-| Lister les fichiers de l'app | `GET drive/v3/files?q=trashed = false` |
+| Lister les fichiers de l'app | `GET drive/v3/files?q=...` (fichiers à moi, avec un `csRole`) |
 | Créer un dossier | `POST drive/v3/files` |
 | Créer un Sheet avec ses onglets | `POST sheets/v4/spreadsheets`, puis `PATCH drive/v3/files/{id}` pour le ranger et l'étiqueter |
 | Renommer | `PATCH drive/v3/files/{id}` |
@@ -78,10 +85,12 @@ Appels REST directs avec le package `http` plutôt que le package
 | Télécharger une photo | `GET drive/v3/files/{id}?alt=media` |
 | Lire un onglet | `GET sheets/v4/spreadsheets/{id}/values/{onglet}` |
 | Réécrire des onglets | `POST .../values:batchClear` puis `POST .../values:batchUpdate` |
+| Partager, voir et arrêter le partage | `POST`, `GET`, `DELETE drive/v3/files/{id}/permissions` |
 | Nom du compte | `GET drive/v3/about?fields=user` |
 
-Avec le scope `drive.file`, la liste des fichiers ne contient que les
-fichiers créés par l'app. Un seul appel paginé suffit donc à tout retrouver.
+La liste est filtrée sur `'me' in owners` et sur `csRole` : elle ne contient
+que les fichiers de l'app dans le Drive de l'utilisateur, jamais ceux d'un
+ami. Un seul appel paginé suffit donc à tout retrouver.
 
 ## Organisation dans Drive
 
@@ -250,9 +259,46 @@ grisés. Son code reste en place jusqu'à la validation de l'étape 2.
 **Sauvegarde manuelle** : l'écran de sauvegarde et de restauration du
 fichier SQLite a été supprimé. Drive joue ce rôle.
 
+## Partage entre amis
+
+Deux amis voient toutes les collections l'un de l'autre, en lecture seule
+(`lib/drive/friends_service.dart`, `lib/drive/friends_store.dart`).
+
+**Être amis, c'est le partage Drive lui-même.** Rien d'autre n'est
+enregistré. L'app partage le dossier racine `CollectionSync` en lecture avec
+l'adresse Google de l'ami, et Google lui envoie un e-mail :
+
+| Je partage avec lui | Il partage avec moi | Affiché comme |
+|---|---|---|
+| oui | non | « En attente » |
+| non | oui | « Partagent avec vous », avec un bouton « Accepter » |
+| oui | oui | « Vos amis » |
+
+Ses collections ne sont chargées que dans le dernier cas. Retirer un ami
+supprime le partage de mon côté. Il ne voit plus mes collections, et je ne
+vois plus les siennes. Son propre partage reste en place : il réapparaît
+donc dans « Partagent avec vous », car seul lui peut le supprimer.
+
+**Actualisation** : à la connexion, au retour sur l'app, et toutes les 2
+minutes quand elle est à l'écran. Seuls l'index et les Sheets dont le
+`modifiedTime` a changé sont relus.
+
+**Photos** : téléchargées seulement à l'ouverture d'une collection.
+
+**Séparation des données** : le contenu des amis est dans les mêmes tables
+que le mien. Leurs profils sont dans `KnownUsers`, ce qui le distingue.
+`DriveStore` ignore ce contenu et ne l'écrit donc jamais dans mon Drive. À
+la lecture, l'app n'accepte d'un ami que ce qui appartient à ses propres
+profils : son Drive ne peut pas écraser mes données.
+
+**Pourquoi pas le sélecteur Google (Picker) ?** Il aurait évité
+`drive.readonly`. Mais, d'après des retours de développeurs (la
+documentation de Google ne le précise pas), choisir un dossier ne donne pas
+accès aux fichiers qu'il contient.
+
 ## Étape 2 : à valider
 
-- **Actualisation automatique** : relire Drive au retour sur l'app et à
+- **Actualisation automatique de ses propres données** : relire Drive au retour sur l'app et à
   intervalles réguliers, en ne relisant que les Sheets dont le
   `modifiedTime` a changé.
 - **Écriture par ligne plutôt que par onglet** : réécrire l'onglet entier
@@ -273,17 +319,15 @@ fichier SQLite a été supprimé. Drive joue ce rôle.
    grosses collections avec beaucoup de photos, il faudra charger les photos
    à la demande.
 3. **Nettoyage des photos orphelines** sur Drive.
-4. **`KnownUsers`** (les profils vus via l'ancienne synchro) n'a plus de
-   sens. À supprimer avec l'étape 2 ?
 
 ## Configuration
 
 Une seule fois, dans [Google Cloud Console](https://console.cloud.google.com/) :
 
 1. Créer un projet et activer les API **Google Drive** et **Google Sheets**.
-2. Configurer l'écran de consentement OAuth : type « Externe », scope
-   `.../auth/drive.file`. Tant que l'app est en mode « Test », seuls les
-   comptes ajoutés comme testeurs peuvent se connecter.
+2. Configurer l'écran de consentement OAuth : type « Externe », scopes
+   `.../auth/drive.file` et `.../auth/drive.readonly`. Tant que l'app est en mode « Test », seuls les
+   comptes ajoutés comme testeurs peuvent se connecter, amis compris.
 3. Créer un **ID client OAuth de type « Application Web »** avec les
    origines JavaScript autorisées :
    - `https://<compte>.github.io` pour la version hébergée ;

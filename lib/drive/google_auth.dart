@@ -3,9 +3,15 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 
-/// The only scope the app asks for: access to the files it created itself,
-/// nothing else in the user's Drive. See docs/design-google-drive-storage.md.
-const List<String> kDriveScopes = ['https://www.googleapis.com/auth/drive.file'];
+/// What the app asks for — see docs/design-google-drive-storage.md:
+///  - `drive.file`: create and edit its own files, and share them;
+///  - `drive.readonly`: read the collections friends share. Google has no
+///    narrower scope for reading a folder someone else shared, so this one
+///    covers the whole Drive; the app only ever queries CollectionSync files.
+const List<String> kDriveScopes = [
+  'https://www.googleapis.com/auth/drive.file',
+  'https://www.googleapis.com/auth/drive.readonly',
+];
 
 /// OAuth client ID, passed at build time:
 /// `--dart-define=GOOGLE_CLIENT_ID=<id>.apps.googleusercontent.com`.

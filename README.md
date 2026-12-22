@@ -13,7 +13,8 @@ l'icône/écran de lancement dans [design/collectionsync-icon/](design/collectio
 ## Stockage Google Drive
 
 - **Connexion obligatoire** : l'app ne s'ouvre qu'une fois connectée à
-  Google (scope `drive.file` : elle ne voit que les fichiers qu'elle crée).
+  Google. Elle demande le droit de gérer ses propres fichiers (`drive.file`)
+  et de lire le Drive (`drive.readonly`, pour les collections des amis).
 - **Drive est la source** : la base SQLite (drift) ne vit qu'en mémoire.
   Elle est remplie depuis Drive à chaque lancement, et chaque modification
   est enregistrée sur Drive 1,5 seconde après (`lib/drive/`). Pas d'usage
@@ -21,6 +22,9 @@ l'icône/écran de lancement dans [design/collectionsync-icon/](design/collectio
 - **Plusieurs appareils** : « Actualiser depuis Drive » récupère ce qui a
   été modifié ailleurs. Un élément modifié des deux côtés passe par l'écran
   de résolution des conflits.
+- **Amis** : deux amis voient toutes les collections l'un de l'autre, en
+  lecture seule. On partage avec l'adresse Google de l'ami, qui accepte en
+  partageant en retour. Ses modifications apparaissent en 2 minutes environ.
 
 Conception, format des Sheets et configuration du client OAuth Google :
 [docs/design-google-drive-storage.md](docs/design-google-drive-storage.md).
@@ -92,17 +96,21 @@ lib/
     webrtc_signal.dart          Encodage des QR codes, découpage des messages en trames
     sync_service.dart           Sessions de synchro + fusion
   drive/
-    google_auth.dart            Connexion Google, jeton d'accès (scope drive.file)
+    google_auth.dart            Connexion Google, jeton d'accès (scopes Drive)
     drive_api.dart              Appels REST Drive v3 / Sheets v4 (DriveBackend)
     sheet_codec.dart            Entités ↔ lignes de Google Sheets
     blobs.dart                  Photos et fichiers joints ↔ fichiers Drive
     drive_merge.dart            Comparaison version locale / version Drive
     drive_store.dart            Enregistrer sur Drive, charger depuis Drive
-    drive_service.dart          État de l'écran Google Drive
+    drive_service.dart          Connexion, chargement, enregistrement automatique
+    friends_service.dart        Amis : partage, invitations, actualisation
+    friends_store.dart          Copie locale, en lecture seule, des collections des amis
   ui/
     drive_screen.dart           Connexion Google, enregistrer, charger
+    friends_screen.dart         Inviter, accepter, retirer un ami
+    read_only_item_screen.dart  Fiche d'un objet qu'on ne possède pas
     onboarding_screen.dart      Choix du nom au premier lancement
-    users_screen.dart           Vous + utilisateurs déjà synchronisés
+    users_screen.dart           Vos profils + ceux de vos amis
     universes_screen.dart       Univers d'un utilisateur
     collections_screen.dart     Collections d'un Univers
     collection_editor_screen.dart  Constructeur de schéma (champs, catégories, états)
@@ -184,7 +192,8 @@ Limites de la version web :
 ## Limites connues (MVP)
 
 - Pas d'usage hors ligne : sans connexion à Google, l'app ne s'ouvre pas.
-- Tout, photos comprises, est chargé en mémoire au lancement.
+- Toutes vos données, photos comprises, sont chargées en mémoire au
+  lancement. Les photos des amis le sont à l'ouverture d'une collection.
 - Pas de suppression physique des tombstones (entités supprimées) : elles
   restent sur Drive, marquées `deleted`, pour que la suppression atteigne
   les autres appareils.

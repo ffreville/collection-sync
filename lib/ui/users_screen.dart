@@ -3,10 +3,12 @@ import 'package:provider/provider.dart';
 
 import '../db/database.dart';
 import '../drive/drive_service.dart';
+import '../drive/friends_service.dart';
 import '../sync/repositories.dart';
 import '../sync/sync_service.dart';
 import 'conflict_resolution_screen.dart';
 import 'drive_screen.dart';
+import 'friends_screen.dart';
 import 'global_search_screen.dart';
 import 'peers_screen.dart';
 import 'review_changes_screen.dart';
@@ -96,27 +98,14 @@ class UsersScreen extends StatelessWidget {
                       label: const Text('Ajouter un profil'),
                     ),
                   ),
-                  if (knownUsers.isNotEmpty) const _SectionLabel('Synchronisé avec vous'),
+                  const _SectionLabel('Amis'),
                   for (final user in knownUsers)
                     ListTile(
                       leading: CircleAvatar(
                         child: Text(user.name.isEmpty ? '?' : user.name[0].toUpperCase()),
                       ),
                       title: Text(user.name),
-                      subtitle: kLegacySyncEnabled
-                          ? Text(sync.isOnline(user.id) ? 'En ligne' : 'Hors ligne')
-                          : null,
-                      trailing: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Chip(label: Text('Lecture seule')),
-                          IconButton(
-                            tooltip: 'Oublier ce profil',
-                            icon: const Icon(Icons.delete_outline),
-                            onPressed: () => _forgetUser(context, db, user),
-                          ),
-                        ],
-                      ),
+                      trailing: const Chip(label: Text('Lecture seule')),
                       onTap: () => Navigator.of(context).push(
                         MaterialPageRoute(
                           builder: (_) => UniversesScreen(
@@ -127,6 +116,7 @@ class UsersScreen extends StatelessWidget {
                         ),
                       ),
                     ),
+                  const _FriendsButton(),
                   const SizedBox(height: 12),
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -162,31 +152,6 @@ class UsersScreen extends StatelessWidget {
     );
   }
 
-  Future<void> _forgetUser(BuildContext context, AppDatabase db, KnownUser user) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Oublier ce profil ?'),
-        content: Text(
-          "${user.name} et tout ce qu'il vous a partagé (univers, collections, "
-          "objets) seront retirés de cet appareil. Vous pourrez de nouveau "
-          'synchroniser avec lui plus tard si besoin.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Annuler'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Oublier'),
-          ),
-        ],
-      ),
-    );
-    if (confirmed == true) await db.forgetKnownUser(user.id);
-  }
-
   Future<void> _addProfile(BuildContext context, AppDatabase db) async {
     final controller = TextEditingController();
     final name = await showDialog<String>(
@@ -213,6 +178,29 @@ class UsersScreen extends StatelessWidget {
     );
     if (name == null || name.isEmpty) return;
     await ProfileRepository(db: db).create(name: name);
+  }
+}
+
+class _FriendsButton extends StatelessWidget {
+  const _FriendsButton();
+
+  @override
+  Widget build(BuildContext context) {
+    final invitations = context.watch<FriendsService>().invitations.length;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: OutlinedButton.icon(
+        onPressed: () => Navigator.of(context).push(
+          MaterialPageRoute(builder: (_) => const FriendsScreen()),
+        ),
+        icon: Badge(
+          isLabelVisible: invitations > 0,
+          label: Text('$invitations'),
+          child: const Icon(Icons.group_outlined),
+        ),
+        label: const Text('Ajouter ou gérer des amis'),
+      ),
+    );
   }
 }
 

@@ -8,9 +8,10 @@ import '../models/field_schema.dart';
 import '../sync/sync_service.dart';
 import '../utils/format.dart';
 import 'item_edit_screen.dart';
+import 'read_only_item_screen.dart';
 
-/// Search across every universe/collection you can see — yours and whatever
-/// peers have synced to you — instead of only within one collection.
+/// Search across every universe/collection you can see — yours and your
+/// friends' — instead of only within one collection.
 class GlobalSearchScreen extends StatefulWidget {
   const GlobalSearchScreen({super.key});
 
@@ -52,7 +53,7 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
                 padding: EdgeInsets.all(24),
                 child: Text(
                   'Recherchez un objet par son nom, dans tous vos univers et '
-                  'collections (y compris ceux synchronisés).',
+                  'collections, et dans ceux de vos amis.',
                   textAlign: TextAlign.center,
                 ),
               ),
@@ -103,12 +104,16 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
                                 final schema = CollectionSchema.decode(result.collection.schemaJson);
                                 Navigator.of(context).push(
                                   MaterialPageRoute(
-                                    builder: (_) => ItemEditScreen(
-                                      collection: result.collection,
-                                      schema: schema,
-                                      existing: result.item,
-                                      readOnly: !isMine,
-                                    ),
+                                    builder: (_) => isMine
+                                        ? ItemEditScreen(
+                                            collection: result.collection,
+                                            schema: schema,
+                                            existing: result.item,
+                                          )
+                                        : ReadOnlyItemScreen(
+                                            collection: result.collection,
+                                            item: result.item,
+                                          ),
                                   ),
                                 );
                               },

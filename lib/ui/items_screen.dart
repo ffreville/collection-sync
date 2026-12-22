@@ -4,11 +4,13 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../db/database.dart';
+import '../drive/friends_service.dart';
 import '../models/field_schema.dart';
 import '../sync/repositories.dart';
 import '../sync/sync_service.dart';
 import '../utils/format.dart';
 import 'item_edit_screen.dart';
+import 'read_only_item_screen.dart';
 
 enum _SortMode { name, recent, valueDesc, quantityDesc }
 
@@ -38,6 +40,12 @@ class _ItemsScreenState extends State<ItemsScreen> {
   String? _stateFilter;
   bool? _ownedFilter;
   _SortMode _sort = _SortMode.name;
+
+  @override
+  void initState() {
+    super.initState();
+    if (!widget.isMine) context.read<FriendsService>().loadMedia(widget.collection.id);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -241,12 +249,9 @@ class _ItemsScreenState extends State<ItemsScreen> {
     final schema = CollectionSchema.decode(widget.collection.schemaJson);
     Navigator.of(context).push(
       MaterialPageRoute(
-        builder: (_) => ItemEditScreen(
-          collection: widget.collection,
-          schema: schema,
-          existing: item,
-          readOnly: !widget.isMine,
-        ),
+        builder: (_) => widget.isMine
+            ? ItemEditScreen(collection: widget.collection, schema: schema, existing: item)
+            : ReadOnlyItemScreen(collection: widget.collection, item: item),
       ),
     );
   }

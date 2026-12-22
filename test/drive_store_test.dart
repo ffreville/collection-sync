@@ -25,10 +25,14 @@ class FakeDrive implements DriveBackend {
   final files = <String, DriveFile>{};
   final tabs = <String, Map<String, List<List<Object?>>>>{};
   final contents = <String, Uint8List>{};
+  /// Makes file ids unique when a test has several accounts.
+  final String prefix;
+  FakeDrive([this.prefix = 'f']);
+
   var _next = 0;
   var writes = 0;
 
-  String _id() => 'f${_next++}';
+  String _id() => '$prefix${_next++}';
 
   @override
   Future<List<DriveFile>> listFiles() async => files.values.toList();

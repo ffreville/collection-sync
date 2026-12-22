@@ -147,7 +147,10 @@ class DriveService extends ChangeNotifier {
       do {
         _saveAgain = false;
         if (!await _store.hasLocalChanges()) {
-          if (saveState == SaveState.saving) _setSave(SaveState.saved);
+          if (saveState != SaveState.saved) {
+            message = null;
+            _setSave(SaveState.saved);
+          }
           continue;
         }
         _setSave(SaveState.saving);
@@ -155,12 +158,20 @@ class DriveService extends ChangeNotifier {
           final report = await _store.save();
           // Drive had something newer: bring it here, conflicts included.
           if (report.newerOnDrive > 0 || report.conflictCount > 0) await _load();
+          message = null;
           _setSave(SaveState.saved);
         });
       } while (_saveAgain);
     } finally {
       _saving = false;
     }
+  }
+
+  /// Another Drive call (friends, see friends_service.dart) found the
+  /// Google session expired.
+  void sessionExpired() {
+    message = 'La connexion Google a expiré. Reconnectez-vous.';
+    _setSave(SaveState.needsReconnect);
   }
 
   Future<void> _guard(Future<void> Function() action) async {
@@ -183,6 +194,8 @@ class DriveService extends ChangeNotifier {
     _changes = null;
     _saveTimer?.cancel();
     await auth.disconnect();
+    // First, so whatever is still running stops before the data is wiped.
+    _setState(DriveState.signedOut);
     await db.wipe();
     sync.replaceConflicts(universes: const [], collections: const [], items: const []);
     message = null;

@@ -8,6 +8,9 @@ import 'google_auth.dart';
 const String kFolderMime = 'application/vnd.google-apps.folder';
 const String kSpreadsheetMime = 'application/vnd.google-apps.spreadsheet';
 
+/// Where friends open the app, linked from the sharing e-mail.
+const String kSiteUrl = 'https://ffreville.github.io/collection-sync/';
+
 /// A Drive file as the app sees it. [appProperties] are the invisible
 /// metadata the app sets at creation to find its files again whatever their
 /// name — see docs/design-google-drive-storage.md.
@@ -18,12 +21,18 @@ class DriveFile {
   final List<String> parents;
   final Map<String, String> appProperties;
 
+  /// As Google gives it; only ever compared for equality.
+  final String? modifiedTime;
+  final DriveUser? owner;
+
   const DriveFile({
     required this.id,
     required this.name,
     required this.mimeType,
     this.parents = const [],
     this.appProperties = const {},
+    this.modifiedTime,
+    this.owner,
   });
 
   factory DriveFile.fromJson(Map<String, dynamic> json) => DriveFile(
@@ -33,7 +42,27 @@ class DriveFile {
         parents: (json['parents'] as List?)?.cast<String>() ?? const [],
         appProperties:
             (json['appProperties'] as Map?)?.cast<String, String>() ?? const {},
+        modifiedTime: json['modifiedTime'] as String?,
+        owner: switch (json['owners']) {
+          [final Map<String, dynamic> owner, ...] => DriveUser(
+              id: owner['permissionId'] as String? ?? '',
+              email: owner['emailAddress'] as String? ?? '',
+              name: owner['displayName'] as String? ?? '',
+            ),
+          _ => null,
+        },
       );
+}
+
+/// A Google account seen through Drive: a file's owner, or someone a file is
+/// shared with. [id] is the same in both cases.
+class DriveUser {
+  final String id;
+  final String email;
+  final String name;
+  const DriveUser({required this.id, required this.email, required this.name});
+
+  String get label => name.isNotEmpty ? name : email;
 }
 
 /// A failed Drive or Sheets call, with Google's own message when it gave one.
@@ -48,8 +77,8 @@ class DriveException implements Exception {
 /// interface so the storage logic (drive_store.dart) can be tested against
 /// an in-memory fake instead of Google.
 abstract class DriveBackend {
-  /// Every non-trashed file the app can see. With the `drive.file` scope,
-  /// that's exactly the files the app created.
+  /// Every non-trashed file the app created in the user's *own* Drive —
+  /// never a friend's shared files.
   Future<List<DriveFile>> listFiles();
 
   Future<DriveFile> createFolder({
@@ -89,9 +118,31 @@ abstract class DriveBackend {
   Future<String> accountLabel();
 }
 
+/// Sharing with friends — see lib/drive/friends_service.dart.
+abstract class FriendsBackend {
+  /// The user's own CollectionSync folder, if it exists yet.
+  Future<DriveFile?> ownRoot();
+
+  /// CollectionSync folders other people share with the user.
+  Future<List<DriveFile>> sharedRoots();
+
+  Future<List<DriveFile>> childrenOf(List<String> folderIds);
+
+  /// People [fileId] is shared with, its owner excluded.
+  Future<List<DriveUser>> sharedWith(String fileId);
+
+  /// Gives [email] read access; Google sends them an e-mail.
+  Future<void> share(String fileId, String email);
+
+  Future<void> unshare(String fileId, String userId);
+
+  Future<List<List<Object?>>> readTab(String spreadsheetId, String tab);
+  Future<Uint8List> download(String fileId);
+}
+
 /// [DriveBackend] over the Drive v3 and Sheets v4 REST APIs, with the token
 /// from [GoogleAuthService].
-class RestDriveBackend implements DriveBackend {
+class RestDriveBackend implements DriveBackend, FriendsBackend {
   final GoogleAuthService auth;
   final http.Client _client;
 
@@ -100,7 +151,12 @@ class RestDriveBackend implements DriveBackend {
   static const _drive = 'https://www.googleapis.com/drive/v3';
   static const _upload = 'https://www.googleapis.com/upload/drive/v3';
   static const _sheets = 'https://sheets.googleapis.com/v4/spreadsheets';
-  static const _fileFields = 'id,name,mimeType,parents,appProperties';
+  static const _fileFields = 'id,name,mimeType,parents,appProperties,modifiedTime,'
+      'owners(permissionId,emailAddress,displayName)';
+  static const _roles = ['root', 'index', 'universe', 'photos', 'collection', 'blob'];
+
+  static String _hasRole(String role) =>
+      "appProperties has { key='csRole' and value='$role' }";
 
   Future<http.Response> _send(
     String method,
@@ -144,12 +200,73 @@ class RestDriveBackend implements DriveBackend {
       jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
 
   @override
-  Future<List<DriveFile>> listFiles() async {
+  Future<List<DriveFile>> listFiles() =>
+      _query("'me' in owners and (${_roles.map(_hasRole).join(' or ')})");
+
+  @override
+  Future<DriveFile?> ownRoot() async =>
+      (await _query("'me' in owners and ${_hasRole('root')}")).firstOrNull;
+
+  @override
+  Future<List<DriveFile>> sharedRoots() =>
+      _query("sharedWithMe and not 'me' in owners and ${_hasRole('root')}");
+
+  @override
+  Future<List<DriveFile>> childrenOf(List<String> folderIds) async {
+    final files = <DriveFile>[];
+    const batch = 20; // keeps the query well under Google's length limit
+    for (var i = 0; i < folderIds.length; i += batch) {
+      final ids = folderIds.skip(i).take(batch);
+      files.addAll(await _query("(${ids.map((id) => "'$id' in parents").join(' or ')})"));
+    }
+    return files;
+  }
+
+  @override
+  Future<List<DriveUser>> sharedWith(String fileId) async {
+    final users = <DriveUser>[];
+    String? pageToken;
+    do {
+      final uri = Uri.parse('$_drive/files/$fileId/permissions').replace(queryParameters: {
+        'pageSize': '100',
+        'fields': 'nextPageToken,permissions(id,type,role,emailAddress,displayName)',
+        'pageToken': ?pageToken,
+      });
+      final body = _json(await _send('GET', uri));
+      for (final p in (body['permissions'] as List? ?? const []).cast<Map<String, dynamic>>()) {
+        if (p['type'] != 'user' || p['role'] == 'owner') continue;
+        users.add(DriveUser(
+          id: p['id'] as String,
+          email: p['emailAddress'] as String? ?? '',
+          name: p['displayName'] as String? ?? '',
+        ));
+      }
+      pageToken = body['nextPageToken'] as String?;
+    } while (pageToken != null);
+    return users;
+  }
+
+  @override
+  Future<void> share(String fileId, String email) async {
+    final uri = Uri.parse('$_drive/files/$fileId/permissions').replace(queryParameters: {
+      'sendNotificationEmail': 'true',
+      'emailMessage': 'Je partage mes collections avec toi. Pour les voir et partager '
+          'les tiennes en retour, ouvre CollectionSync : $kSiteUrl',
+    });
+    await _send('POST', uri, json: {'type': 'user', 'role': 'reader', 'emailAddress': email});
+  }
+
+  @override
+  Future<void> unshare(String fileId, String userId) async {
+    await _send('DELETE', Uri.parse('$_drive/files/$fileId/permissions/$userId'));
+  }
+
+  Future<List<DriveFile>> _query(String query) async {
     final files = <DriveFile>[];
     String? pageToken;
     do {
       final uri = Uri.parse('$_drive/files').replace(queryParameters: {
-        'q': 'trashed = false',
+        'q': 'trashed = false and $query',
         'spaces': 'drive',
         'pageSize': '1000',
         'fields': 'nextPageToken,files($_fileFields)',
