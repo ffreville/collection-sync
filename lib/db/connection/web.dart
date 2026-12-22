@@ -9,6 +9,10 @@ import 'package:sqlite3/wasm.dart';
 QueryExecutor openConnection() {
   return LazyDatabase(() async {
     final sqlite3 = await WasmSqlite3.loadFromUrl(Uri.parse('sqlite3.wasm'));
+    // Unlike native sqlite, the WebAssembly build comes with no file system
+    // at all: without this, even an in-memory database fails to open
+    // ("no such vfs").
+    sqlite3.registerVirtualFileSystem(InMemoryFileSystem(), makeDefault: true);
     return WasmDatabase.inMemory(sqlite3);
   });
 }
